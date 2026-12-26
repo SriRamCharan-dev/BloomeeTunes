@@ -351,16 +351,9 @@ class _FloatingSearchBarSliver extends StatelessWidget {
       title: Focus(
         onKeyEvent: handleKeyEvent,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(28),
           child: Container(
-            decoration: BoxDecoration(
-              color: Color.alphaBlend(Colors.white.withValues(alpha: 0.05),
-                      Default_Theme.themeColor)
-                  .withValues(alpha: 0.96),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.08), width: 1),
-            ),
+            decoration: AppTheme.glass(28),
             child: Row(
               children: [
                 const SizedBox(width: 16),
@@ -509,16 +502,7 @@ class _AestheticFilterChipsSliver extends StatelessWidget {
                     curve: Curves.easeOut,
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? Default_Theme.accentColor2
-                          : Default_Theme.primaryColor2.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                          color: isSelected
-                              ? Default_Theme.accentColor2
-                              : Colors.white.withValues(alpha: 0.05)),
-                    ),
+                    decoration: AppTheme.glass(24, selected: isSelected),
                     child: Text(
                       displayName,
                       style: Default_Theme.secondoryTextStyleMedium.copyWith(
@@ -683,18 +667,7 @@ class _PluginChip extends StatelessWidget {
             duration: const Duration(milliseconds: 150),
             curve: Curves.easeOut,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5.5),
-            decoration: BoxDecoration(
-              color: isSelected
-                  ? Default_Theme.accentColor2.withValues(alpha: 0.15)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(50),
-              border: Border.all(
-                color: isSelected
-                    ? Default_Theme.accentColor2
-                    : Default_Theme.primaryColor1.withValues(alpha: 0.15),
-                width: 1.5,
-              ),
-            ),
+            decoration: AppTheme.glass(30, selected: isSelected),
             child: AnimatedSize(
               duration: const Duration(milliseconds: 150),
               curve: Curves.easeOutCubic,

@@ -381,7 +381,7 @@ class _ChartCard extends StatelessWidget {
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(24),
             child: LayoutBuilder(
               builder: (context, box) => Stack(
                 fit: StackFit.expand,
@@ -488,7 +488,7 @@ class _CarouselSkeleton extends StatelessWidget {
         itemBuilder: (_, __) => Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6),
           child: HomeSkeleton(
-              width: page, height: metrics.chartHeight, radius: 16),
+              width: page, height: metrics.chartHeight, radius: 24),
         ),
       ),
     );

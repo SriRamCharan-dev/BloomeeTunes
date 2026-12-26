@@ -190,7 +190,9 @@ class _ExploreScreenState extends State<ExploreScreen> {
                       child: _LastFmShelf(future: _lastFm, metrics: m),
                     ),
                     _HomeSections(bloc: _home, metrics: m),
-                    const SliverPadding(padding: EdgeInsets.only(bottom: 32)),
+                    SliverPadding(
+                        padding: EdgeInsets.only(
+                            bottom: MediaQuery.paddingOf(context).bottom + 32)),
                   ],
                 ),
               );
@@ -390,17 +392,19 @@ class CustomDiscoverBar extends StatelessWidget {
       backgroundColor: Default_Theme.themeColor,
       title: Row(
         children: [
-          Text(
+          Expanded(
+              child: Text(
             l10n.exploreDiscover,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: Default_Theme.primaryTextStyle.merge(
               const TextStyle(fontSize: 34, color: Default_Theme.primaryColor1),
             ),
-          ),
-          const Spacer(),
+          )),
           const NotificationIcon(),
           _BarIcon(
             icon: MingCute.flower_4_fill,
-            size: 28,
+            size: 23,
             tooltip: l10n.settingsAbout,
             page: const About(),
           ),
@@ -429,11 +433,12 @@ class _BarIcon extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     required this.page,
-    this.size = 30,
+    this.size = 23,
   });
 
   @override
   Widget build(BuildContext context) => IconButton(
+        style: AppTheme.glassAction,
         tooltip: tooltip,
         padding: const EdgeInsets.all(5),
         constraints: const BoxConstraints(),
@@ -451,6 +456,7 @@ class NotificationIcon extends StatelessWidget {
     return BlocSelector<NotificationCubit, NotificationState, int>(
       selector: (state) => state.unread,
       builder: (context, unread) => IconButton(
+        style: AppTheme.glassAction,
         tooltip: AppLocalizations.of(context)!.notificationsTitle,
         padding: const EdgeInsets.all(5),
         constraints: const BoxConstraints(),

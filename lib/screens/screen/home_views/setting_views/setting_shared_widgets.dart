@@ -30,14 +30,7 @@ class SettingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(
-        color: Default_Theme.primaryColor2.withValues(alpha: 0.03),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: Default_Theme.primaryColor2.withValues(alpha: 0.05),
-          width: 1,
-        ),
-      ),
+      decoration: AppTheme.glass(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min, // Performance Fix
@@ -382,30 +375,19 @@ class SettingQualityChip extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(30),
         splashColor: Default_Theme.accentColor2.withValues(alpha: 0.1),
         highlightColor: Default_Theme.accentColor2.withValues(alpha: 0.05),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeInOut,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? Default_Theme.accentColor2.withValues(alpha: 0.15)
-                : Default_Theme.primaryColor2.withValues(alpha: 0.04),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: isSelected
-                  ? Default_Theme.accentColor2.withValues(alpha: 0.5)
-                  : Default_Theme.primaryColor2.withValues(alpha: 0.05),
-              width: 1.5,
-            ),
-          ),
+          decoration: AppTheme.glass(30, selected: isSelected),
           child: Text(
             label,
             style: Default_Theme.secondoryTextStyleMedium.copyWith(
               color: isSelected
-                  ? Default_Theme.accentColor2
+                  ? Colors.white
                   : Default_Theme.primaryColor2.withValues(alpha: 0.7),
               fontSize: 13,
               fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
@@ -891,7 +873,7 @@ class _DropdownOption<T> extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
               color: isSelected
-                  ? Default_Theme.accentColor2.withValues(alpha: 0.30)
+                  ? Colors.white.withValues(alpha: 0.30)
                   : Default_Theme.primaryColor2.withValues(alpha: 0.04),
               width: 1,
             ),

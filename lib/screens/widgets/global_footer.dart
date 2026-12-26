@@ -3,12 +3,14 @@ import 'package:Bloomee/screens/widgets/player_overlay_wrapper.dart';
 import 'package:Bloomee/screens/widgets/mini_player_widget.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
-import 'package:google_nav_bar/google_nav_bar.dart';
+import 'dart:ui' show ImageFilter;
+import 'dart:math' as math;
 import 'package:icons_plus/icons_plus.dart';
 
 /// Whether to show the bottom navigation bar (true) or the side rail (false).
@@ -85,45 +87,58 @@ class GlobalFooter extends StatelessWidget {
             await _handleHardwareBackPress(context);
           },
           child: Scaffold(
-            backgroundColor: Default_Theme.themeColor,
-            drawerScrimColor: Default_Theme.themeColor,
-            // The shell must not resize for the keyboard: its body holds every
-            // tab, so each keyboard frame would relayout all of them. The
-            // active tab handles insets itself (see ShellBranchContainer).
-            resizeToAvoidBottomInset: false,
-            // Tabs switch instantly. A fade/scale transition here wrapped the
-            // whole page in an offscreen layer for every frame of the switch,
-            // which measured at 25-115ms raster frames per tab change.
-            body: isMobile
-                ? navigationShell
-                : Row(
+              backgroundColor: Default_Theme.themeColor,
+              drawerScrimColor: Default_Theme.themeColor,
+              // The shell must not resize for the keyboard: its body holds every
+              // tab, so each keyboard frame would relayout all of them. The
+              // active tab handles insets itself (see ShellBranchContainer).
+              resizeToAvoidBottomInset: false,
+              // Tabs switch instantly. A fade/scale transition here wrapped the
+              // whole page in an offscreen layer for every frame of the switch,
+              // which measured at 25-115ms raster frames per tab change.
+              body: isMobile
+                  ? navigationShell
+                  : Row(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(left: 4),
+                          child:
+                              VerticalNavBar(navigationShell: navigationShell),
+                        ),
+                        Expanded(
+                          child: navigationShell,
+                        ),
+                      ],
+                    ),
+              extendBody: isMobile,
+              bottomNavigationBar: DecoratedBox(
+                decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                      Colors.transparent,
+                      Color(0x850A1128),
+                      Color(0xDF080E20)
+                    ])),
+                child: SafeArea(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Padding(
-                        padding: const EdgeInsets.only(left: 4),
-                        child: VerticalNavBar(navigationShell: navigationShell),
-                      ),
-                      Expanded(
-                        child: navigationShell,
-                      ),
+                      const MiniPlayerWidget(),
+                      if (isMobile)
+                        Container(
+                          color: Colors.transparent,
+                          margin: const EdgeInsets.symmetric(
+                              vertical: 5, horizontal: 10),
+                          child: HorizontalNavBar(
+                              navigationShell: navigationShell),
+                        ),
                     ],
                   ),
-            bottomNavigationBar: SafeArea(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.end,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const MiniPlayerWidget(),
-                  if (isMobile)
-                    Container(
-                      color: Colors.transparent,
-                      margin: const EdgeInsets.symmetric(
-                          vertical: 5, horizontal: 10),
-                      child: HorizontalNavBar(navigationShell: navigationShell),
-                    ),
-                ],
-              ),
-            ),
-          ),
+                ),
+              )),
         ),
       ),
     );
@@ -195,7 +210,8 @@ class VerticalNavBar extends StatelessWidget {
       groupAlignment: 0.0,
       unselectedIconTheme:
           const IconThemeData(color: Default_Theme.primaryColor2),
-      indicatorColor: Default_Theme.accentColor2,
+      indicatorColor: const Color(0x604D88EB),
+      selectedIconTheme: const IconThemeData(color: Colors.white),
       indicatorShape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.all(Radius.circular(15)),
       ),
@@ -219,80 +235,158 @@ class HorizontalNavBar extends StatelessWidget {
         l10n.navLocal,
         l10n.navOffline,
       ];
-      final textStyle = Default_Theme.secondoryTextStyleMedium.merge(
-          const TextStyle(color: Default_Theme.accentColor2, fontSize: 18));
-      final compact = constraints.maxWidth < 420 ||
-          labels.any((label) {
-            final painter = TextPainter(
-              text: TextSpan(text: label, style: textStyle),
-              textDirection: Directionality.of(context),
-              textScaler: MediaQuery.textScalerOf(context),
-            )..layout();
-            final fits =
-                painter.width + labels.length * 56 + 16 <= constraints.maxWidth;
-            painter.dispose();
-            return !fits;
-          });
-      const icons = [
-        MingCute.home_4_fill,
-        MingCute.book_5_fill,
-        MingCute.search_2_fill,
-        MingCute.music_2_fill,
-        MingCute.folder_download_fill,
-      ];
-      // Each icon keeps a 48px target. Cap the selected label at the
-      // remaining space, while letting short labels keep their natural width.
-      const selectedLabelEndPadding = 8.0;
-      final labelWidth = (constraints.maxWidth -
-              labels.length * 48 -
-              7 -
-              selectedLabelEndPadding)
-          .clamp(1.0, double.infinity);
-      return GNav(
-        gap: 7,
-        tabBackgroundColor: Default_Theme.accentColor2.withValues(alpha: 0.22),
-        color: Default_Theme.primaryColor2,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        activeColor: Default_Theme.accentColor2,
-        textStyle: textStyle,
-        padding:
-            EdgeInsets.symmetric(horizontal: compact ? 12 : 16, vertical: 12),
-        backgroundColor: Default_Theme.themeColor.withValues(alpha: 0.3),
-        tabs: List.generate(labels.length, (index) {
-          final selected = index == navigationShell.currentIndex;
-          return GButton(
-            icon: icons[index],
-            text: compact ? '' : labels[index],
-            semanticLabel: labels[index],
-            leading: compact
-                ? Tooltip(
-                    message: labels[index],
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(icons[index],
-                          size: 24,
-                          color: selected
-                              ? Default_Theme.accentColor2
-                              : Default_Theme.primaryColor2),
-                      if (selected) ...[
-                        const SizedBox(width: 7),
-                        ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: labelWidth),
-                          child: Text(labels[index],
-                              style: Default_Theme.secondoryTextStyleMedium
-                                  .copyWith(
-                                      fontSize: 16,
-                                      color: Default_Theme.accentColor2)),
-                        ),
-                        const SizedBox(width: selectedLabelEndPadding),
-                      ],
-                    ]),
-                  )
-                : null,
-          );
-        }),
-        selectedIndex: navigationShell.currentIndex,
-        onTabChange: navigationShell.goBranch,
-      );
+      return LiquidDock(
+          labels: labels,
+          selected: navigationShell.currentIndex,
+          onSelect: (index) => navigationShell.goBranch(index));
     });
+  }
+}
+
+class LiquidDock extends StatefulWidget {
+  const LiquidDock(
+      {super.key,
+      required this.labels,
+      required this.selected,
+      required this.onSelect})
+      : assert(labels.length == 5),
+        assert(selected >= 0 && selected < 5);
+  final List<String> labels;
+  final int selected;
+  final ValueChanged<int> onSelect;
+
+  @override
+  State<LiquidDock> createState() => _LiquidDockState();
+}
+
+class _LiquidDockState extends State<LiquidDock> {
+  static const icons = [
+    Icons.home_outlined,
+    Icons.library_music_outlined,
+    Icons.search_rounded,
+    Icons.phone_android_rounded,
+    Icons.download_rounded
+  ];
+  double? _drag;
+
+  @override
+  Widget build(BuildContext context) {
+    final contrast = MediaQuery.highContrastOf(context);
+    return Center(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 510),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(38),
+            child: BackdropFilter(
+              enabled: !contrast,
+              filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+              child: Container(
+                height: 68,
+                padding: const EdgeInsets.all(4),
+                decoration: AppTheme.glass(38, opaque: contrast),
+                // An accepted drag can report dragEnd on pointer cancellation.
+                child: Listener(
+                  onPointerCancel: (_) => setState(() => _drag = null),
+                  child: LayoutBuilder(builder: _layout),
+                ),
+              ),
+            ),
+          ),
+        ));
+  }
+
+  Widget _layout(BuildContext context, BoxConstraints bounds) {
+    final width = bounds.maxWidth / icons.length;
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final last = icons.length - 1;
+    final target = _drag ?? widget.selected.toDouble();
+    void track(Offset offset) {
+      final pos = (offset.dx / width - .5).clamp(0.0, last.toDouble());
+      setState(() => _drag = rtl ? last - pos : pos);
+    }
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onHorizontalDragStart: (d) => track(d.localPosition),
+      onHorizontalDragUpdate: (d) => track(d.localPosition),
+      onHorizontalDragCancel: () => setState(() => _drag = null),
+      onHorizontalDragEnd: (_) {
+        final index = _drag?.round();
+        setState(() => _drag = null);
+        if (index != null) widget.onSelect(index);
+      },
+      child: Stack(fit: StackFit.expand, children: [
+        TweenAnimationBuilder<double>(
+          tween: Tween(end: target),
+          duration: reduce || _drag != null
+              ? Duration.zero
+              : const Duration(milliseconds: 350),
+          curve: Curves.easeOutCubic,
+          builder: (_, value, child) {
+            final stretch =
+                reduce ? 0.0 : .11 * math.sin(value * math.pi).abs();
+            return Align(
+              alignment: AlignmentDirectional(value * 2 / last - 1, 0),
+              child: Transform.scale(
+                  scaleX: 1 + stretch,
+                  scaleY: 1 - stretch * .6,
+                  child: SizedBox(
+                      width: width, height: bounds.maxHeight, child: child)),
+            );
+          },
+          child: DecoratedBox(decoration: AppTheme.glass(32, selected: true)),
+        ),
+        Row(
+            children: List.generate(
+                icons.length, (i) => _tab(i, target.round(), reduce))),
+      ]),
+    );
+  }
+
+  Widget _tab(int i, int highlighted, bool reduce) {
+    final active = highlighted == i;
+    final color = active ? Colors.white : const Color(0xFFD3DCEF);
+    return Expanded(
+        child: Semantics(
+      selected: widget.selected == i,
+      button: true,
+      child: Tooltip(
+        message: widget.labels[i],
+        excludeFromSemantics: true,
+        child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(30),
+              onTap: () => widget.onSelect(i),
+              child: SizedBox.expand(
+                  child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                    AnimatedScale(
+                        scale: active ? 1.1 : 1,
+                        duration: reduce
+                            ? Duration.zero
+                            : const Duration(milliseconds: 200),
+                        child: Icon(icons[i], size: 23, color: color)),
+                    const SizedBox(height: 3),
+                    Flexible(
+                        child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(widget.labels[i],
+                                    maxLines: 1,
+                                    style: TextStyle(
+                                        color: color,
+                                        fontSize: 11.5,
+                                        fontWeight: active
+                                            ? FontWeight.w700
+                                            : FontWeight.w500))))),
+                  ])),
+            )),
+      ),
+    ));
   }
 }

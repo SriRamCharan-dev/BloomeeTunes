@@ -18,13 +18,47 @@ class AppTheme {
       TextStyle(fontFamily: "FontAwesome-Solids");
 
   // ── Colors ──────────────────────────────────────────────────────────────────
-  static const themeColor = Color(0xFF0A040C);
+  static const themeColor = Color(0xFF090F20);
   static const primaryColor1 = Color(0xFFDAEAF7);
   static const primaryColor2 = Color.fromARGB(255, 242, 231, 240);
-  static const accentColor1 = Color(0xFF0EA5E0);
+  static const accentColor1 = Color(0xFF72D9F6);
   static const accentColor1light = Color(0xFF18C9ED);
-  static const accentColor2 = Color(0xFFFE385E);
+  static const accentColor2 = Color(0xFF9AB8FF);
   static const successColor = Color(0xFF5EFF43);
+
+  static final glassAction = IconButton.styleFrom(
+    backgroundColor: const Color(0x60344560),
+    foregroundColor: Colors.white,
+    side: const BorderSide(color: Color(0x24D0E4FF), width: .8),
+    shape: const CircleBorder(),
+  );
+
+  static BoxDecoration glass(double radius,
+          {bool selected = false, bool opaque = false}) =>
+      BoxDecoration(
+        color: opaque ? const Color(0xFF101A30) : null,
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(
+            color: selected ? const Color(0x50D6EBFF) : const Color(0x22D0E4FF),
+            width: .85),
+        gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: selected
+                ? const [
+                    Color(0xB55A86CA),
+                    Color(0x994163AD),
+                    Color(0xAA59669F)
+                  ]
+                : const [
+                    Color(0xC62B3851),
+                    Color(0xBD152036),
+                    Color(0xCA252E48)
+                  ]),
+        boxShadow: selected
+            ? const [BoxShadow(color: Color(0x385993F8), blurRadius: 12)]
+            : null,
+      );
 
   // ── Theme Data ───────────────────────────────────────────────────────────────
   ThemeData get defaultThemeData {
@@ -32,9 +66,9 @@ class AppTheme {
       primary: accentColor2,
       secondary: accentColor1,
       surface: themeColor,
-      surfaceContainerHighest: Color(0xFF1A111B),
-      onPrimary: primaryColor1,
-      onSecondary: primaryColor1,
+      surfaceContainerHighest: Color(0xFF19233A),
+      onPrimary: themeColor,
+      onSecondary: themeColor,
       onSurface: primaryColor1,
     );
 
@@ -86,20 +120,19 @@ class AppTheme {
       brightness: Brightness.dark,
       switchTheme: SwitchThemeData(
         thumbColor: const WidgetStatePropertyAll(primaryColor1),
-        trackOutlineColor: WidgetStateProperty.resolveWith((states) =>
-            states.contains(WidgetState.selected)
-                ? accentColor1
-                : accentColor2),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.white12),
         trackColor: WidgetStateProperty.resolveWith((states) =>
             states.contains(WidgetState.selected)
-                ? accentColor1
-                : primaryColor2.withValues(alpha: 0.0)),
+                ? const Color(0xFF6366DC)
+                : const Color(0xFF38435B)),
       ),
       searchBarTheme: const SearchBarThemeData(
         backgroundColor: WidgetStatePropertyAll(themeColor),
       ),
       popupMenuTheme: const PopupMenuThemeData(
-        color: Color.fromARGB(255, 23, 18, 25),
+        color: Color(0xF2222D46),
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(22))),
         textStyle: TextStyle(color: primaryColor1),
       ),
       dropdownMenuTheme: const DropdownMenuThemeData(

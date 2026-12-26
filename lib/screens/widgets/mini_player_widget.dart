@@ -146,7 +146,7 @@ class _MiniPlayerCardState extends State<MiniPlayerCard>
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(27),
             child: SizedBox(
               height: _cardHeight,
               child: Stack(
@@ -252,19 +252,19 @@ class _GlassOverlay extends StatelessWidget {
     return Positioned.fill(
       child: DecoratedBox(
         decoration: BoxDecoration(
-          gradient: LinearGradient(
+          gradient: const LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: [
-              Colors.black.withValues(alpha: 0.45),
-              Colors.black.withValues(alpha: 0.60),
+              Color(0x99334565),
+              Color(0xC810192F),
             ],
           ),
           border: Border.all(
-            color: Colors.white.withValues(alpha: 0.06),
+            color: Colors.white.withValues(alpha: 0.20),
             width: 0.5,
           ),
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(27),
         ),
       ),
     );

@@ -98,6 +98,7 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
             foregroundColor: Default_Theme.primaryColor1,
             centerTitle: true,
             leading: IconButton(
+              style: AppTheme.glassAction,
               icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32),
               onPressed: () {
                 if (!isMobile || !_upNextPanelController.collapse()) {
@@ -732,18 +733,13 @@ class _PlayPauseButton extends StatelessWidget {
     return BlocBuilder<MiniPlayerCubit, MiniPlayerState>(
       builder: (context, state) {
         Widget child;
-        Color buttonColor = Default_Theme.accentColor2;
 
         if (state.isLoading || state.isResolving) {
           child = const CircularProgressIndicator(
               strokeWidth: 3, color: Default_Theme.primaryColor1);
-          buttonColor = state.isPlaying
-              ? Default_Theme.accentColor1
-              : Default_Theme.accentColor2;
         } else if (state.isCompleted) {
           child = const Icon(FontAwesome.rotate_right_solid,
               color: Default_Theme.primaryColor1, size: 32);
-          buttonColor = Default_Theme.accentColor1;
         } else if (state.hasError) {
           child = const Icon(MingCute.warning_line,
               color: Default_Theme.primaryColor1, size: 32);
@@ -772,13 +768,8 @@ class _PlayPauseButton extends StatelessWidget {
             curve: Curves.easeOutCubic,
             width: 70,
             height: 70,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: buttonColor,
-              boxShadow: [
-                BoxShadow(color: buttonColor, spreadRadius: 1, blurRadius: 15)
-              ],
-            ),
+            decoration:
+                AppTheme.glass(35, selected: state.isPlaying, opaque: true),
             child: Center(child: SizedBox(width: 32, height: 32, child: child)),
           ),
         );
