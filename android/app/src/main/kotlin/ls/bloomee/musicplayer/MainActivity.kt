@@ -1,6 +1,10 @@
 package ls.bloomee.musicplayer
 
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.os.Build
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -23,6 +27,36 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val audio = applicationContext.getSystemService(AUDIO_SERVICE) as AudioManager
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ls.bloomee/spatial")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "openBluetooth") {
+                    val opened = runCatching {
+                        applicationContext.startActivity(
+                            Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }.isSuccess
+                    result.success(opened)
+                } else if (call.method != "status") {
+                    result.notImplemented()
+                } else if (Build.VERSION.SDK_INT < 33) {
+                    result.success(mapOf("ready" to false, "tracker" to false))
+                } else {
+                    val spatializer = audio.spatializer
+                    val music = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+                    val surround = AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_5POINT1)
+                        .setSampleRate(48000).build()
+                    val ready = spatializer.isEnabled && spatializer.isAvailable &&
+                        spatializer.canBeSpatialized(music, surround)
+                    result.success(mapOf("ready" to ready,
+                        "tracker" to (ready && spatializer.isHeadTrackerAvailable)))
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ls.bloomee/download_storage")
             .setMethodCallHandler(downloadStorage::handle)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ls.bloomee/imports")

@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:developer';
+import 'android_spatial.dart';
+import 'spatial_audio.dart';
 
 import 'package:media_kit/media_kit.dart';
 import 'package:rxdart/rxdart.dart';
@@ -81,7 +83,91 @@ class PlayerEngine {
 
   late final BehaviorSubject<Player> _activePlayerSubject;
 
-  Duration crossfadeDuration = Duration.zero;
+  Duration _crossfadeDuration = Duration.zero;
+  Duration get crossfadeDuration =>
+      bypassMixer ? Duration.zero : _crossfadeDuration;
+  set crossfadeDuration(Duration value) => _crossfadeDuration = value;
+  SpatialMode spatialMode = SpatialMode.off;
+  int headRadius = 88;
+  final _passthrough = <Player>{};
+  final _multichannel = <Player>{};
+  bool get bypassMixer =>
+      spatialMode == SpatialMode.hdmi || _passthrough.contains(_active);
+
+  /// Snapshot of libmpv's output, before any OS or receiver processing.
+  Future<String> outputInfo() async {
+    final native = _active.platform;
+    if (_disposed || !_hasMedia || native is! NativePlayer) {
+      return 'No active output';
+    }
+    final gen = _generation;
+    try {
+      final fields = await Future.wait([
+        for (final key in ['format', 'samplerate', 'channels'])
+          native.getProperty('audio-out-params/$key'),
+      ]);
+      if (_disposed || gen != _generation || fields.any((v) => v.isEmpty)) {
+        return 'Output unavailable';
+      }
+      final [format, rate, channels] = fields;
+      return '$format / $rate Hz / $channels';
+    } catch (_) {
+      return 'Output unavailable';
+    }
+  }
+
+  Future<void> setSpatialMode(SpatialMode mode, int radius) async {
+    spatialMode = mode;
+    headRadius = radius.clamp(70, 110);
+    await _nativeConfiguration;
+    await _applyEqualizer();
+  }
+
+  // Change route before the decoder negotiates its output.
+  Future<void> _prepareAudio(Player player, {bool atmos = false}) async {
+    final native = player.platform;
+    if (native is! NativePlayer) return;
+    Future<void> reset() async {
+      await native.setProperty('audio-spdif', '');
+      if ((await native.getProperty('audio-spdif')).isNotEmpty) {
+        throw StateError('Could not disable HDMI passthrough');
+      }
+      await native.setProperty('audio-exclusive', 'no');
+      _passthrough.remove(player);
+    }
+
+    if (_passthrough.contains(player)) await reset();
+    if (_multichannel.contains(player)) {
+      await native.setProperty('ao', 'opensles');
+      await native.setProperty('audio-channels', 'auto-safe');
+      _multichannel.remove(player);
+    }
+    if (spatialMode == SpatialMode.hdmi && atmos) {
+      _passthrough.add(player);
+      try {
+        await native.setProperty('af', '');
+        await native.setProperty('audio-exclusive', 'yes');
+        await native.setProperty('audio-spdif', 'eac3,truehd');
+        if ((await native.getProperty('audio-spdif')).isEmpty) {
+          throw StateError('HDMI passthrough unavailable');
+        }
+      } catch (e) {
+        log('Passthrough unavailable: $e', name: 'PlayerEngine');
+        await reset();
+      }
+    } else if (spatialMode == SpatialMode.android &&
+        (await AndroidSpatial.status()).ready &&
+        !_disposed) {
+      try {
+        await native.setProperty('ao', 'audiotrack,opensles');
+        await native.setProperty('audio-channels', '5.1,stereo');
+        _multichannel.add(player);
+      } catch (e) {
+        log('Multichannel output unavailable: $e', name: 'PlayerEngine');
+      }
+    }
+    if (!_disposed) await _applyEqualizerToPlayer(player);
+  }
 
   final VolumeFader _oldPlayerFader = VolumeFader();
   final VolumeFader _newPlayerFader = VolumeFader();
@@ -408,6 +494,7 @@ class PlayerEngine {
   Future<EngineResult> openDirect(Uri uri,
       {Map<String, String>? httpHeaders,
       bool autoPlay = true,
+      bool atmos = false,
       Duration? initialPosition}) async {
     if (_disposed) return EngineFailure('Engine disposed');
     _switchingTrack = false;
@@ -429,6 +516,8 @@ class PlayerEngine {
     try {
       await _nativeConfiguration;
       if (_disposed || _generation != gen) return EngineCanceled();
+      await _prepareAudio(_active, atmos: atmos);
+      if (_disposed || _generation != gen) return EngineCanceled();
       await _active.setVolume(_userVolume * 100.0);
       await _active.open(
           Media(uri.toString(),
@@ -437,9 +526,7 @@ class PlayerEngine {
       if (_disposed || _generation != gen) return EngineCanceled();
 
       _hasMedia = true;
-      // FIX M-09: Apply EQ only to active player after open; standby gets it
-      // when it becomes active (after _swapActivePlayer in crossfade paths).
-      if (_eqEnabled) await _applyEqualizerToPlayer(_active);
+      // Filters were applied before open to avoid rebuilding a live graph.
       _deriveState();
       return EngineSuccess();
     } catch (e) {
@@ -505,7 +592,9 @@ class PlayerEngine {
 
       _swapActivePlayer();
       // FIX M-09: Apply EQ to the newly active player after swap.
-      if (_eqEnabled) await _applyEqualizerToPlayer(_active);
+      if (_eqEnabled || spatialMode != SpatialMode.off) {
+        await _applyEqualizerToPlayer(_active);
+      }
 
       return EngineSuccess();
     } catch (e) {
@@ -573,7 +662,9 @@ class PlayerEngine {
 
       _swapActivePlayer();
       // FIX M-09: Apply EQ to the new active player immediately after swap.
-      if (_eqEnabled) await _applyEqualizerToPlayer(_active);
+      if (_eqEnabled || spatialMode != SpatialMode.off) {
+        await _applyEqualizerToPlayer(_active);
+      }
 
       _oldPlayerFader.fade(oldPlayer, oldStartVol, 0.0, duration);
       _newPlayerFader.fade(newPlayer, 0.0, _userVolume * 100.0, duration);
@@ -721,6 +812,7 @@ class PlayerEngine {
 
   Future<bool> preloadNext(Uri uri, {Map<String, String>? httpHeaders}) async {
     if (_disposed) return false;
+    if (bypassMixer) return false;
     if (_standbyPreloaded &&
         _preloadedNextUri == uri &&
         _preloadedNextHeaders == httpHeaders) {
@@ -738,6 +830,8 @@ class PlayerEngine {
     try {
       await _nativeConfiguration;
       if (_disposed) return false;
+      await _prepareAudio(_standby);
+      if (_disposed || bypassMixer) return false;
       _nativeDiagnostics.remove(_standby);
       await _standby.setVolume(0);
       await _standby.open(Media(uri.toString(), httpHeaders: httpHeaders),
@@ -842,10 +936,6 @@ class PlayerEngine {
   Future<void> _applyEqualizer() async {
     if (_disposed) return;
     try {
-      final filter = _eqEnabled ? _buildEqualizerFilter() : '';
-      log('Applying EQ filter: ${filter.isEmpty ? '<off>' : filter}',
-          name: 'PlayerEngine');
-
       if (_isTransitioning) {
         // During crossfade, only update the new active player (post-swap).
         // The old player is fading out and will be stopped soon anyway.
@@ -865,10 +955,19 @@ class PlayerEngine {
   Future<void> _applyEqualizerToPlayer(Player player) async {
     if (_disposed) return;
     try {
-      final filter = _eqEnabled ? _buildEqualizerFilter() : '';
+      if (_passthrough.contains(player)) return;
+      final eq = _eqEnabled ? _buildEqualizerFilter() : '';
+      final effect = spatialMode.filter(headRadius);
+      final filter = [eq, effect].where((part) => part.isNotEmpty).join(',');
       final platform = player.platform;
       if (platform is NativePlayer) {
-        await platform.setProperty('af', filter);
+        try {
+          await platform.setProperty('af', filter);
+        } catch (error) {
+          if (effect.isEmpty) rethrow;
+          await platform.setProperty('af', eq);
+          log('Spatial filter unavailable: $error', name: 'PlayerEngine');
+        }
       }
     } catch (e) {
       log('Equalizer apply to player error: $e', name: 'PlayerEngine');

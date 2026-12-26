@@ -66,7 +66,11 @@ class _DownloadSettingsState extends State<DownloadSettings> {
                     icon: MingCute.folder_download_fill,
                     title: l10n.downloadSettingQuality,
                     subtitle: l10n.downloadSettingQualitySubtitle,
-                    options: AudioStreamQualityPreference.values
+                    options: const [
+                      AudioStreamQualityPreference.low,
+                      AudioStreamQualityPreference.medium,
+                      AudioStreamQualityPreference.high,
+                    ]
                         .map((q) => q.label)
                         .toList(),
                     selected: state.downQuality,

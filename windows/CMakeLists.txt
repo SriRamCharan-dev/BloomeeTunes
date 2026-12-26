@@ -81,6 +81,25 @@ install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
+# media_kit's audio-only FFmpeg omits the DSP filters and SPDIF muxer.
+# Use the full x64 libmpv for filter graphs and HDMI bitstream output.
+if(FLUTTER_TARGET_PLATFORM STREQUAL "windows-x64" OR NOT DEFINED FLUTTER_TARGET_PLATFORM)
+  set(SPATIAL_DIR "${CMAKE_BINARY_DIR}/spatial-mpv")
+  file(MAKE_DIRECTORY "${SPATIAL_DIR}")
+  file(DOWNLOAD
+    "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z"
+    "${SPATIAL_DIR}/mpv.7z"
+    EXPECTED_HASH SHA256=9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5
+    TLS_VERIFY ON)
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E tar xf mpv.7z libmpv-2.dll
+    WORKING_DIRECTORY "${SPATIAL_DIR}" RESULT_VARIABLE MPV_RESULT)
+  if(NOT MPV_RESULT EQUAL 0)
+    message(FATAL_ERROR "Could not extract libmpv")
+  endif()
+  list(FILTER PLUGIN_BUNDLED_LIBRARIES EXCLUDE REGEX "libmpv-2[.]dll$")
+  list(APPEND PLUGIN_BUNDLED_LIBRARIES "${SPATIAL_DIR}/libmpv-2.dll")
+endif()
+
 if(PLUGIN_BUNDLED_LIBRARIES)
   install(FILES "${PLUGIN_BUNDLED_LIBRARIES}"
     DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"

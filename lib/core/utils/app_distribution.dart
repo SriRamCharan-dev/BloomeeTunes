@@ -14,7 +14,9 @@ abstract final class AppDistribution {
   static final bool isPackaged = _detectPackage();
 
   /// Updates come from the Store, not from GitHub/SourceForge.
-  static bool get updatesManagedExternally => isPackaged;
+  // Personal Android builds are signed locally. Upstream release APKs use a
+  // different package ID and cannot update this installation.
+  static bool get updatesManagedExternally => isPackaged || Platform.isAndroid;
 
   // Unpackaged processes get APPMODEL_ERROR_NO_PACKAGE (15700) instead.
   static const _errorInsufficientBuffer = 122;

@@ -1,6 +1,8 @@
 import 'dart:developer';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
+import 'player/spatial_audio.dart';
 
 import 'package:Bloomee/core/adapters/track_adapter.dart';
 import 'package:Bloomee/core/models/exported.dart' hide MediaItem;
@@ -286,21 +288,54 @@ class BloomeeMusicPlayer extends BaseAudioHandler
 
   // ─── Engine Settings Restore ───────────────────────────────────────────────
 
+  Future<void> refreshAudioSource() async {
+    _resolver.invalidate();
+    _preResolveOp?.cancel();
+    _clearPreloadedMarker();
+    await engine.clearPreload();
+    if (!_isDisposed &&
+        !_isLoadingTrack &&
+        !engine.bypassMixer &&
+        engine.state != EngineState.idle) {
+      _preResolveNextTrack();
+    }
+  }
+
+  Future<void> configureSpatial(SpatialMode mode, int radius) async {
+    final changed = mode != engine.spatialMode;
+    _resolver.mode = mode;
+    await engine.setSpatialMode(mode, radius);
+    final dao = SettingsDAO(DBProvider.db);
+    // Receiver volume is independent. Never arm passthrough on startup.
+    await dao.putSettingStr(SettingKeys.spatialMode,
+        mode == SpatialMode.hdmi ? SpatialMode.off.name : mode.name);
+    await dao.putSettingStr(
+        SettingKeys.headRadius, engine.headRadius.toString());
+    if (changed && !_isDisposed) await refreshAudioSource();
+  }
+
   Future<void> reloadPreferences() => _restoreEngineSettings();
 
   Future<void> _restoreEngineSettings() async {
     try {
       final dao = SettingsDAO(DBProvider.db);
 
+      final mode = SpatialMode.restore(
+          await dao.getSettingStr(SettingKeys.spatialMode),
+          android: Platform.isAndroid);
+      final radius =
+          int.tryParse(await dao.getSettingStr(SettingKeys.headRadius) ?? '') ??
+              88;
+      _resolver.mode = mode;
+      await engine.setSpatialMode(mode, radius);
       final cfStr = await dao.getSettingStr(SettingKeys.crossfadeDuration);
       engine.crossfadeDuration =
           Duration(seconds: int.tryParse(cfStr ?? '0') ?? 0);
 
       final eqSource = await dao.getSettingStr(SettingKeys.eqSource);
       if (eqSource == EqSourceValues.device) {
-        // Device EQ mode: in-app EQ must stay off.
+        // Keep the stored curve available for switching back to built-in EQ.
         await engine.setEqualizerEnabled(false);
-        return;
       }
 
       final gainsJson = await dao.getSettingStr(SettingKeys.eqBandGains);
@@ -315,6 +350,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
         } catch (_) {}
       }
 
+      if (eqSource == EqSourceValues.device) return;
       final eqOn = await dao.getSettingBool(SettingKeys.eqEnabled) ?? false;
       await engine.setEqualizerEnabled(eqOn);
     } catch (e) {
@@ -685,6 +721,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
         result = await engine.openDirect(
           resolved.$2.uri,
           httpHeaders: resolved.$2.headers,
+          atmos: resolved.$2.atmos,
           // Complete loading and establish the resume point before deciding
           // to play. Pause may arrive while the native open is awaiting I/O.
           autoPlay: false,
@@ -818,6 +855,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   }
 
   void _preResolveNextTrack() {
+    if (engine.bypassMixer) return;
     final next = _queueManager.peekNext(loopMode: loopMode.value);
     _preResolveOp?.cancel();
     _preloadTargetId = next?.id;

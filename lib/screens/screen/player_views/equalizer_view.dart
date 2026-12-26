@@ -1,5 +1,9 @@
 import 'package:Bloomee/l10n/equalizer_labels.dart';
 import 'dart:async';
+import 'dart:io' show Platform;
+import 'package:Bloomee/services/player/buds_pro_3.dart';
+import 'package:Bloomee/services/player/spatial_audio.dart';
+import 'package:Bloomee/services/player/android_spatial.dart';
 
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/blocs/settings_cubit/cubit/settings_cubit.dart';
@@ -150,8 +154,8 @@ class _EqualizerViewState extends State<EqualizerView>
     _settingsCubit.setEqPreset(_selectedPreset);
   }
 
-  void _applyPreset(String name) {
-    final values = _kPresets[name];
+  void _applyPreset(String name, {List<double>? curve}) {
+    final values = curve ?? _kPresets[name];
     if (values == null) return;
 
     HapticFeedback.lightImpact();
@@ -204,6 +208,8 @@ class _EqualizerViewState extends State<EqualizerView>
   }
 
   String _matchingPreset() {
+    final buds = BudsPro3.match(_currentGains);
+    if (buds != null) return buds.preset;
     for (final entry in _kPresets.entries) {
       bool match = true;
       for (var i = 0; i < _currentGains.length && i < entry.value.length; i++) {
@@ -321,6 +327,8 @@ class _EqualizerViewState extends State<EqualizerView>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  _budsPanel(accent),
+                  const SizedBox(height: 20),
                   // FIX H-01: EQ Source selection — 'Built-in' or 'Device'
                   _buildSectionHeader(AppLocalizations.of(context)!.eqSource),
                   Padding(
@@ -507,6 +515,115 @@ class _EqualizerViewState extends State<EqualizerView>
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  bool _changingBuds = false;
+
+  Future<void> _useBuds(BudsPro3? profile) async {
+    if (_changingBuds) return;
+    setState(() => _changingBuds = true);
+    try {
+      final player = context.read<BloomeePlayerCubit>().bloomeePlayer;
+      if (_engine.spatialMode != SpatialMode.off) {
+        await player.configureSpatial(SpatialMode.off, _engine.headRadius);
+      }
+      if (!mounted) return;
+      if (profile == null) {
+        _setEqSource(EqSourceValues.device);
+      } else {
+        _eqSource = EqSourceValues.builtin;
+        _settingsCubit.setEqSource(_eqSource);
+        _applyPreset(profile.preset, curve: profile.gains);
+        if (!_engine.equalizerEnabled) {
+          _settingsCubit.setEqEnabled(true);
+          await _engine.setEqualizerEnabled(true);
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _changingBuds = false);
+    }
+  }
+
+  Widget _budsPanel(Color accent) {
+    final profile =
+        _engine.equalizerEnabled && _eqSource == EqSourceValues.builtin
+            ? BudsPro3.match(_currentGains)
+            : null;
+    final delegate = _eqSource == EqSourceValues.device &&
+        _engine.spatialMode == SpatialMode.off;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Material(
+        color: accent.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: ExpansionTile(
+          shape: const Border(),
+          iconColor: accent,
+          collapsedIconColor: accent,
+          leading: Icon(Icons.earbuds_rounded, color: accent),
+          title: const Text('OnePlus Buds Pro 3',
+              style:
+                  TextStyle(fontWeight: FontWeight.w600, color: Colors.white)),
+          subtitle: Text(
+              delegate
+                  ? 'Device processing'
+                  : profile?.label ?? 'Headphone presets',
+              style: TextStyle(color: accent)),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+                'Manual profile for all outputs. Selecting a preset replaces the current EQ curve and turns off app spatial effects. Choose Flat to reset.',
+                style: TextStyle(color: Colors.white70, height: 1.45)),
+            const SizedBox(height: 12),
+            Wrap(spacing: 8, runSpacing: 4, children: [
+              for (final item in BudsPro3.values)
+                ChoiceChip(
+                  label: Text(item.label),
+                  selected: profile == item,
+                  onSelected: _changingBuds ? null : (_) => _useBuds(item),
+                ),
+            ]),
+            if (profile != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(profile.description,
+                    style: const TextStyle(color: Colors.white70)),
+              ),
+            const Divider(height: 28, color: Colors.white24),
+            const Text('Spatial audio and Dolby',
+                style: TextStyle(
+                    color: Colors.white, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            const Text(
+                'Choose one renderer. Use Spatial Audio in Earbuds Functions or HeyMelody for head tracking, or use Dolby Atmos on a compatible phone. Device processing bypasses app EQ and spatial effects. Enable the renderer separately.',
+                style: TextStyle(color: Colors.white70, height: 1.45)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, children: [
+              ChoiceChip(
+                label: const Text('Device processing'),
+                selected: delegate,
+                onSelected: _changingBuds ? null : (_) => _useBuds(null),
+              ),
+              if (Platform.isAndroid)
+                TextButton.icon(
+                  icon: const Icon(Icons.bluetooth),
+                  label: const Text('Bluetooth settings'),
+                  onPressed: () async {
+                    final opened = await AndroidSpatial.openBluetoothSettings();
+                    if (!opened && mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                          content: Text(
+                              'Open Bluetooth settings and select your earbuds.')));
+                    }
+                  },
+                ),
+            ]),
+          ],
         ),
       ),
     );

@@ -1,3 +1,7 @@
+import 'dart:io' show Platform;
+import 'package:Bloomee/services/player/android_spatial.dart';
+import 'package:Bloomee/services/player/spatial_audio.dart';
+import 'package:Bloomee/services/player/stream_quality_selector.dart';
 import 'package:Bloomee/l10n/equalizer_labels.dart';
 // ignore_for_file: public_member_api_docs, sort_constructors_first
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
@@ -53,9 +57,21 @@ class PlayerSettings extends StatelessWidget {
             prev.autoResolveUnavailableTracks !=
                 curr.autoResolveUnavailableTracks ||
             prev.crossfadeDuration != curr.crossfadeDuration ||
+            prev.eqSource != curr.eqSource ||
             prev.eqEnabled != curr.eqEnabled ||
             prev.eqPreset != curr.eqPreset,
         builder: (context, state) {
+          final player = context.read<BloomeePlayerCubit>().bloomeePlayer;
+          final qualities = {
+            AudioStreamQualityPreference.low.label:
+                l10n.playerSettingQualityLow,
+            AudioStreamQualityPreference.medium.label:
+                l10n.playerSettingQualityMedium,
+            AudioStreamQualityPreference.high.label:
+                l10n.playerSettingQualityHigh,
+            AudioStreamQualityPreference.lossless.label: 'Lossless',
+            AudioStreamQualityPreference.hiRes.label: 'Hi-Res',
+          };
           return ListView(
             physics: const BouncingScrollPhysics(),
             padding: settingsPagePadding(context),
@@ -67,16 +83,37 @@ class PlayerSettings extends StatelessWidget {
                   SettingQualityChipRow(
                     icon: MingCute.cellphone_vibration_line,
                     title: l10n.playerSettingStreamQuality,
-                    subtitle: l10n.playerSettingStreamQualitySubtitle,
-                    options: [
-                      l10n.playerSettingQualityLow,
-                      l10n.playerSettingQualityMedium,
-                      l10n.playerSettingQualityHigh,
-                    ],
-                    selected: state.strmQuality,
-                    onSelected: (v) =>
-                        context.read<SettingsCubit>().setStrmQuality(v),
+                    subtitle: 'Prefer the selected source on the next track. '
+                        'Hi-Res requires lossless audio above 48 kHz at 24 bits or more. '
+                        'Uses the best available alternative if missing.',
+                    options: qualities.values.toList(),
+                    selected: qualities[state.strmQuality] ??
+                        l10n.playerSettingQualityHigh,
+                    onSelected: (v) async {
+                      final key = qualities.entries
+                          .firstWhere((entry) => entry.value == v)
+                          .key;
+                      await context.read<SettingsCubit>().setStrmQuality(key);
+                      await player.refreshAudioSource();
+                    },
                   ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.graphic_eq),
+                    label: const Text('Check player output'),
+                    onPressed: () async {
+                      final output = await player.engine.outputInfo();
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Player output: $output')),
+                      );
+                    },
+                  ),
+                  if (Platform.isAndroid ||
+                      Platform.isWindows ||
+                      Platform.isLinux) ...[
+                    const SettingDivider(),
+                    const _SpatialControls(),
+                  ],
                 ],
               ),
 
@@ -290,6 +327,123 @@ class _CrossfadeSliderState extends State<_CrossfadeSlider> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _SpatialControls extends StatefulWidget {
+  const _SpatialControls();
+
+  @override
+  State<_SpatialControls> createState() => _SpatialControlsState();
+}
+
+class _SpatialControlsState extends State<_SpatialControls> {
+  late final player = context.read<BloomeePlayerCubit>().bloomeePlayer;
+  double? dragging;
+  bool busy = false;
+  late var status = AndroidSpatial.status();
+
+  Future<void> select(SpatialMode mode, int radius) async {
+    if (busy) return;
+    if (mode == SpatialMode.hdmi) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Use HDMI passthrough?'),
+          content: const Text(
+              'Lower the receiver volume first. A compatible HDMI receiver controls volume during passthrough. App volume and EQ may have no effect. Crossfade and preloading will be disabled. Only use with a receiver that supports Dolby Atmos.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Enable for this session')),
+          ],
+        ),
+      );
+      if (!mounted || ok != true) return;
+    }
+    setState(() => busy = true);
+    try {
+      await player.configureSpatial(mode, radius);
+    } finally {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          dragging = null;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final engine = player.engine;
+    final mode = engine.spatialMode;
+    final options = [
+      SpatialMode.off,
+      if (Platform.isAndroid) SpatialMode.android,
+      if (Platform.isLinux || Platform.isWindows) ...[
+        SpatialMode.surround,
+        SpatialMode.headphones,
+        SpatialMode.hdmi,
+      ],
+    ];
+    final radius = dragging ?? engine.headRadius.toDouble();
+    final description = switch (mode) {
+      SpatialMode.off => 'No additional spatial processing.',
+      SpatialMode.surround =>
+        'Headphone room simulation with early reflections at 48 kHz.',
+      SpatialMode.headphones =>
+        'Adjust the head model for two virtual speakers at 48 kHz.',
+      SpatialMode.android =>
+        'Prefers 5.1 on compatible routes. Enable spatial audio and head tracking in Android device settings.',
+      SpatialMode.hdmi =>
+        'Prefers provider-tagged Atmos streams. Check the receiver display for the actual format.',
+    };
+    return IgnorePointer(
+      ignoring: busy,
+      child: Column(children: [
+        SettingQualityChipRow(
+          icon: Icons.headphones_rounded,
+          title: 'Spatial audio',
+          subtitle:
+              '$description Source and routing changes apply on the next track.',
+          options: options.map((m) => m.label).toList(),
+          selected: mode.label,
+          onSelected: (v) => select(
+              options.firstWhere((m) => m.label == v), engine.headRadius),
+        ),
+        if (mode == SpatialMode.headphones) ...[
+          Text('Head radius: $radius mm',
+              style: const TextStyle(color: Default_Theme.primaryColor2)),
+          Slider(
+            min: 70,
+            max: 110,
+            divisions: 40,
+            value: radius,
+            onChanged: (value) => setState(() => dragging = value),
+            onChangeEnd: (value) => select(mode, value.round()),
+          ),
+        ],
+        if (Platform.isAndroid)
+          FutureBuilder(
+            future: status,
+            builder: (context, snapshot) => TextButton.icon(
+              icon: const Icon(Icons.refresh),
+              onPressed: () => setState(() => status = AndroidSpatial.status()),
+              label: Text(snapshot.data == null
+                  ? 'Checking output…'
+                  : snapshot.data!.ready
+                      ? (snapshot.data!.tracker
+                          ? '5.1 capable · Head tracker available'
+                          : '5.1 capable · No head tracker detected')
+                      : 'Spatial audio unavailable or off · Refresh'),
+            ),
+          ),
+      ]),
     );
   }
 }

@@ -4,6 +4,8 @@ enum AudioStreamQualityPreference {
   low,
   medium,
   high,
+  lossless,
+  hiRes,
 }
 
 extension AudioStreamQualityPreferenceX on AudioStreamQualityPreference {
@@ -15,6 +17,10 @@ extension AudioStreamQualityPreferenceX on AudioStreamQualityPreference {
         return 'Medium';
       case AudioStreamQualityPreference.high:
         return 'High';
+      case AudioStreamQualityPreference.lossless:
+        return 'Lossless';
+      case AudioStreamQualityPreference.hiRes:
+        return 'Hi-Res';
     }
   }
 
@@ -22,6 +28,10 @@ extension AudioStreamQualityPreferenceX on AudioStreamQualityPreference {
     switch (normalizeStoredStreamQualityLabel(value)) {
       case 'Low':
         return AudioStreamQualityPreference.low;
+      case 'Lossless':
+        return AudioStreamQualityPreference.lossless;
+      case 'Hi-Res':
+        return AudioStreamQualityPreference.hiRes;
       case 'High':
         return AudioStreamQualityPreference.high;
       default:
@@ -48,6 +58,10 @@ String normalizeStoredStreamQualityLabel(
     case '128 kbps':
     case '128kbps':
       return AudioStreamQualityPreference.medium.label;
+    case 'lossless':
+      return AudioStreamQualityPreference.lossless.label;
+    case 'hi-res':
+      return AudioStreamQualityPreference.hiRes.label;
     case 'high':
     case '320 kbps':
     case '320kbps':
@@ -77,8 +91,8 @@ Map<String, String>? streamHeadersToMap(List<(String, String)>? headers) {
 }
 
 class StreamQualitySelector {
-  static const Map<AudioStreamQualityPreference, List<Quality>>
-      _streamingFallbackOrder = {
+  static const Map<AudioStreamQualityPreference, List<Quality>> _fallbackOrder =
+      {
     AudioStreamQualityPreference.low: [
       Quality.low,
       Quality.medium,
@@ -99,67 +113,77 @@ class StreamQualitySelector {
     ],
   };
 
-  static const Map<AudioStreamQualityPreference, List<Quality>>
-      _downloadFallbackOrder = {
-    AudioStreamQualityPreference.low: [
-      Quality.low,
-      Quality.medium,
-      Quality.high,
-      Quality.lossless,
-    ],
-    AudioStreamQualityPreference.medium: [
-      Quality.medium,
-      Quality.high,
-      Quality.low,
-      Quality.lossless,
-    ],
-    AudioStreamQualityPreference.high: [
-      Quality.lossless,
-      Quality.high,
-      Quality.medium,
-      Quality.low,
-    ],
-  };
+  // Optional plugin format parameters, e.g. flac;bits=24;rate=96000.
+  // Do not infer resolution or Dolby metadata from bitrate or file names.
+  static (int, int) _resolution(StreamSource source) {
+    int field(String name) {
+      final match = RegExp('(?:^|;)\\s*$name\\s*=\\s*([0-9]+)\\s*(?:;|\$)',
+              caseSensitive: false)
+          .firstMatch(source.format);
+      return int.tryParse(match?.group(1) ?? '') ?? 0;
+    }
+
+    return (field('bits'), field('rate'));
+  }
+
+  static bool isAtmos(StreamSource source) => RegExp(
+          r'^(?:audio/)?(?:e-?ac-?3|ec-3|truehd)\s*;(?:[^;]*;)*\s*atmos\s*=\s*(?:1|true)\s*(?:;|$)',
+          caseSensitive: false)
+      .hasMatch(source.format.trim());
+
+  static bool isSurround(StreamSource source) =>
+      RegExp(r'(?:^|;)\s*channels\s*=\s*(?:6|5\.1)\s*(?:;|$)',
+              caseSensitive: false)
+          .hasMatch(source.format);
 
   static StreamSource? selectPlaybackStream(
     List<StreamSource> streams, {
     required AudioStreamQualityPreference preference,
+    bool preferAtmos = false,
+    bool preferSurround = false,
   }) {
-    return _select(
-      streams,
-      fallbackOrder: _streamingFallbackOrder[preference]!,
-    );
+    final usable = streams.where(_isUsableStream).toList();
+    if (usable.isEmpty) return null;
+    if (preferAtmos) {
+      for (final source in usable) {
+        if (isAtmos(source)) return source;
+      }
+    }
+    final surround = usable.where(isSurround).toList();
+    final candidates =
+        preferSurround && surround.isNotEmpty ? surround : usable;
+    if (preference == AudioStreamQualityPreference.hiRes ||
+        preference == AudioStreamQualityPreference.lossless) {
+      StreamSource? best;
+      var bestRate = 0;
+      for (final source in candidates) {
+        if (source.quality != Quality.lossless) continue;
+        final (bits, rate) = _resolution(source);
+        final hiRes = bits >= 24 && rate > 48000;
+        if (preference == AudioStreamQualityPreference.lossless) {
+          if (!hiRes) return source;
+        } else if (hiRes && rate > bestRate) {
+          best = source;
+          bestRate = rate;
+        }
+      }
+      if (best != null) return best;
+    }
+    final order = _fallbackOrder[preference] ??
+        _fallbackOrder[AudioStreamQualityPreference.high]!;
+    for (final quality in order) {
+      for (final source in candidates) {
+        if (source.quality == quality) return source;
+      }
+    }
+    return candidates.first;
   }
 
   static StreamSource? selectDownloadStream(
     List<StreamSource> streams, {
     required AudioStreamQualityPreference preference,
-  }) {
-    return _select(
-      streams,
-      fallbackOrder: _downloadFallbackOrder[preference]!,
-    );
-  }
-
-  static StreamSource? _select(
-    List<StreamSource> streams, {
-    required List<Quality> fallbackOrder,
-  }) {
-    final usable = streams.where(_isUsableStream).toList(growable: false);
-    if (usable.isEmpty) {
-      return null;
-    }
-
-    for (final quality in fallbackOrder) {
-      for (final stream in usable) {
-        if (stream.quality == quality) {
-          return stream;
-        }
-      }
-    }
-
-    return usable.first;
-  }
+  }) =>
+      selectPlaybackStream(streams, preference: preference);
 
   static bool _isUsableStream(StreamSource stream) {
     final url = stream.url.trim();

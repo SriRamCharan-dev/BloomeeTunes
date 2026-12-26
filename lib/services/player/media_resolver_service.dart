@@ -1,5 +1,7 @@
 import 'package:Bloomee/services/download/download_storage.dart';
 import 'dart:developer';
+import 'android_spatial.dart';
+import 'spatial_audio.dart';
 import 'dart:async';
 
 import 'package:Bloomee/core/events/global_event_bus.dart';
@@ -19,11 +21,13 @@ import 'package:Bloomee/src/rust/api/plugin/commands.dart';
 class ResolvedMediaSource {
   final Uri uri;
   final bool isOffline;
+  final bool atmos;
   final Map<String, String>? headers;
 
   const ResolvedMediaSource({
     required this.uri,
     required this.isOffline,
+    this.atmos = false,
     this.headers,
   });
 }
@@ -34,6 +38,9 @@ class ResolvedMediaSource {
 /// 1. Local downloaded file (offline).
 /// 2. Plugin system — asks the owning plugin for stream URIs via [GetStreams].
 class MediaResolverService {
+  SpatialMode mode = SpatialMode.off;
+  void invalidate() => _resolutions.clear();
+
   final Map<String, Future<ResolvedMediaSource>> _resolutions = {};
   final DownloadDAO _downloadDao;
   final SettingsDAO _settingsDao;
@@ -167,6 +174,9 @@ class MediaResolverService {
         final selectedStream = StreamQualitySelector.selectPlaybackStream(
           streams,
           preference: preference,
+          preferAtmos: mode == SpatialMode.hdmi,
+          preferSurround: mode == SpatialMode.android &&
+              (await AndroidSpatial.status()).ready,
         );
         final streamUrl = selectedStream?.url.trim();
 
@@ -187,10 +197,11 @@ class MediaResolverService {
           );
         }
 
-        log('Resolved stream: $streamUrl', name: 'MediaResolverService');
         return ResolvedMediaSource(
           uri: uri,
           isOffline: false,
+          atmos: selectedStream != null &&
+              StreamQualitySelector.isAtmos(selectedStream),
           headers: selectedStream == null
               ? null
               : streamHeadersToMap(selectedStream.headers),

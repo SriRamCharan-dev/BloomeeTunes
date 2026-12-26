@@ -395,10 +395,10 @@ class SettingsCubit extends Cubit<SettingsState> {
     emit(state.copyWith(downQuality: n));
   }
 
-  void setStrmQuality(String v) {
+  Future<void> setStrmQuality(String v) async {
     final n = normalizeStoredStreamQualityLabel(v,
         fallback: AudioStreamQualityPreference.high.label);
-    _settingsRepo.putSettingStr(SettingKeys.strmQuality, n);
+    await _settingsRepo.putSettingStr(SettingKeys.strmQuality, n);
     emit(state.copyWith(strmQuality: n));
   }
 

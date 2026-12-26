@@ -11,6 +11,8 @@ class SettingKeys {
   static const String autoSlideCharts = "auto_slide_charts";
 
   // ── Playback ────────────────────────────────────────────────────────────────
+  static const String spatialMode = 'spatialMode';
+  static const String headRadius = 'headRadius';
   static const String strmQuality = "streamQuality";
   static const String autoPlay = "autoPlaySimilarItems";
   static const String autoResolveUnavailableTracks =
