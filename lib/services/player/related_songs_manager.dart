@@ -1,4 +1,6 @@
 import 'dart:developer';
+import 'package:Bloomee/services/recommendations/taste.dart';
+import 'package:Bloomee/services/recommendations/personal_mix.dart';
 import 'package:Bloomee/core/models/exported.dart';
 import 'package:Bloomee/plugins/utils/media_id.dart';
 import 'package:Bloomee/core/constants/setting_keys.dart';
@@ -58,12 +60,14 @@ class RelatedSongsManager {
     );
 
     if (relatedSongs.value.isEmpty) {
-      await _fetchNextRadioPage();
+      await _fetchNextRadioPage(currentMedia);
+      if (_referenceTrackId != currentMedia.id || relatedSongs.isClosed) return;
     }
     _appendBuffered(remaining);
 
     if (relatedSongs.value.isEmpty) {
-      await _fetchNextRadioPage();
+      await _fetchNextRadioPage(currentMedia);
+      if (_referenceTrackId != currentMedia.id || relatedSongs.isClosed) return;
       _appendBuffered(remaining);
     }
   }
@@ -105,7 +109,7 @@ class RelatedSongsManager {
     _isExhausted = false;
   }
 
-  Future<void> _fetchNextRadioPage() async {
+  Future<void> _fetchNextRadioPage(Track seed) async {
     if (_isFetching ||
         _isExhausted ||
         _pluginId == null ||
@@ -114,25 +118,35 @@ class RelatedSongsManager {
     }
 
     _isFetching = true;
+    final Future<Taste?> profile = loadTaste();
     try {
+      final requestedPage = _nextPageToken;
       final response = await _pluginService.execute(
         pluginId: _pluginId!,
         request: PluginRequest.contentResolver(
           ContentResolverCommand.getRadioTracks(
             id: _referenceLocalId!,
-            pageToken: _nextPageToken,
+            pageToken: requestedPage,
           ),
         ),
       );
 
+      final taste = await profile.timeout(const Duration(milliseconds: 100),
+          onTimeout: () => null);
+      if (_referenceTrackId != seed.id || relatedSongs.isClosed) return;
       response.when(
         moreTracks: (pagedTracks) {
           final uniqueTracks = pagedTracks.items.where((track) {
-            return _fetchedTrackIds.add(track.id);
+            return track.id != seed.id && _fetchedTrackIds.add(track.id);
           }).toList(growable: false);
 
           if (uniqueTracks.isNotEmpty) {
-            relatedSongs.add([...relatedSongs.value, ...uniqueTracks]);
+            final ranked = taste?.rank(uniqueTracks,
+                    now: DateTime.now(),
+                    seed: seed,
+                    limit: uniqueTracks.length) ??
+                uniqueTracks;
+            relatedSongs.add([...relatedSongs.value, ...ranked]);
             log(
               'Buffered ${uniqueTracks.length} related songs',
               name: 'RelatedSongsManager',
@@ -140,8 +154,9 @@ class RelatedSongsManager {
           }
 
           _nextPageToken = pagedTracks.nextPageToken;
-          _isExhausted =
-              pagedTracks.nextPageToken == null && uniqueTracks.isEmpty;
+          _isExhausted = pagedTracks.nextPageToken == null ||
+              pagedTracks.nextPageToken!.isEmpty ||
+              pagedTracks.nextPageToken == requestedPage;
         },
         trackDetails: (_) {},
         albumDetails: (_) {},
@@ -167,7 +182,7 @@ class RelatedSongsManager {
     } catch (e) {
       log('Failed to get related songs: $e', name: 'RelatedSongsManager');
     } finally {
-      _isFetching = false;
+      if (_referenceTrackId == seed.id) _isFetching = false;
     }
   }
 

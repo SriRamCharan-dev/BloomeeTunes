@@ -1,4 +1,5 @@
 import 'dart:developer';
+import 'package:Bloomee/services/recommendations/personal_mix.dart';
 
 import 'package:Bloomee/blocs/explore/cubit/explore_cubits.dart';
 import 'package:Bloomee/blocs/internet_connectivity/cubit/connectivity_cubit.dart';
@@ -47,6 +48,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
 
   /// Last.fm picks, fetched once and kept until the setting changes.
   Future<List<Track>>? _lastFm;
+  Future<List<Track>>? _mix;
 
   @override
   void initState() {
@@ -132,6 +134,24 @@ class _ExploreScreenState extends State<ExploreScreen> {
   Widget build(BuildContext context) {
     return MultiBlocListener(
       listeners: [
+        BlocListener<ContentBloc, ContentState>(
+          bloc: _home,
+          listenWhen: (a, b) =>
+              a.homeSectionsStatus != b.homeSectionsStatus ||
+              a.activePluginId != b.activePluginId,
+          listener: (context, state) {
+            if (state.homeSectionsStatus == DetailStatus.initial) {
+              setState(() => _mix = null);
+            } else if (state.homeSectionsStatus == DetailStatus.loaded ||
+                state.homeSectionsStatus == DetailStatus.error) {
+              final plugin = state.activePluginId;
+              if (plugin != null) {
+                setState(() => _mix = personalMix(ServiceLocator.pluginService,
+                    plugin, state.homeSections ?? const []));
+              }
+            }
+          },
+        ),
         BlocListener<SettingsCubit, SettingsState>(
           listenWhen: (a, b) =>
               a.homePluginId != b.homePluginId ||
@@ -185,6 +205,24 @@ class _ExploreScreenState extends State<ExploreScreen> {
                     const CustomDiscoverBar(),
                     const SliverToBoxAdapter(child: HomeFeedCard()),
                     SliverToBoxAdapter(child: ChartCarousel(metrics: m)),
+                    SliverToBoxAdapter(
+                        child: FutureBuilder<List<Track>>(
+                            future: _mix,
+                            builder: (context, snapshot) {
+                              final tracks = snapshot.data;
+                              if (_mix == null ||
+                                  tracks == null ||
+                                  tracks.isEmpty) {
+                                return const SizedBox.shrink();
+                              }
+                              return Padding(
+                                  padding: _trackShelfSpacing,
+                                  child: HomeTrackShelf(
+                                      label: 'My Mix',
+                                      queueTitle: 'My Mix',
+                                      tracks: tracks,
+                                      metrics: m));
+                            })),
                     SliverToBoxAdapter(child: _RecentlyShelf(metrics: m)),
                     SliverToBoxAdapter(
                       child: _LastFmShelf(future: _lastFm, metrics: m),
