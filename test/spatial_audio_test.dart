@@ -48,6 +48,11 @@ void main() {
       }
       final wav =
           await File.fromUri(temp.uri.resolve('test.wav')).writeAsBytes(bytes);
+      // A pending preload must never reappear after a clear or stop.
+      final stale = engine.preloadNext(wav.uri);
+      await engine.clearPreload();
+      expect(await stale, isFalse);
+      expect(engine.isPreloaded, isFalse);
       final native = a.platform as NativePlayer;
       await engine.setSpatialMode(SpatialMode.headphones, 88);
       await engine.setEqualizerEnabled(true);
@@ -84,6 +89,26 @@ void main() {
       expect(await native.getProperty('audio-spdif'), isEmpty);
       expect(await native.getProperty('af'), contains('equalizer'));
       expect(engine.crossfadeDuration.inSeconds, 2);
+
+      // Emulate a headset disconnect while two local players overlap.
+      await engine.setVolume(0);
+      await engine.play();
+      expect(await engine.preloadNext(wav.uri), isTrue);
+      expect(
+          await engine.crossfadeToPreloaded(const Duration(milliseconds: 450)),
+          isA<EngineSuccess>());
+      await engine.pause();
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      expect(a.state.playing, isFalse);
+      expect(b.state.playing, isFalse);
+
+      // Switching immediately must cancel the outstanding fade cleanup.
+      await engine.stop();
+      expect(await engine.openDirect(wav.uri, autoPlay: false),
+          isA<EngineSuccess>());
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(engine.playing, isFalse);
+      expect(engine.isPreloaded, isFalse);
     } finally {
       await engine.dispose();
       await temp.delete(recursive: true);

@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:Bloomee/services/player/player_engine.dart';
+import 'package:Bloomee/services/player/playback_watchdog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart' show MediaKit, Player;
@@ -56,6 +57,116 @@ Track _song(String id) => Track(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets(
+      'a frozen clock triggers once, never while paused or making progress',
+      (tester) async {
+    var stalls = 0;
+    final watchdog = PlaybackWatchdog(() => stalls++);
+    addTearDown(watchdog.stop);
+    Duration? position = Duration.zero;
+    watchdog.start(() => position);
+    for (var i = 0; i < 15; i++) {
+      position = Duration(seconds: i);
+      await tester.pump(const Duration(seconds: 2));
+    }
+    position = null;
+    await tester.pump(const Duration(minutes: 1));
+    expect(stalls, 0);
+    position = const Duration(seconds: 15);
+    await tester.pump(const Duration(seconds: 18));
+    expect(stalls, 0);
+    await tester.pump(const Duration(seconds: 2));
+    expect(stalls, 1);
+    await tester.pump(const Duration(minutes: 1));
+    expect(stalls, 1);
+    watchdog.start(() => position);
+    watchdog.stop();
+    await tester.pump(const Duration(minutes: 1));
+    expect(stalls, 1);
+  });
+
+  testWidgets(
+      'network loss during backoff waits, then resumes the same song once',
+      (tester) async {
+    final errors = PlayerErrorHandler();
+    addTearDown(errors.dispose);
+    var retries = 0;
+    final song = _song('handover');
+    errors.onRetryCurrentTrack = () => retries++;
+    errors.registerAttempt(song.id);
+    errors.handleError(
+        errors.categorizeError('Failed host lookup'), 'offline', song);
+    errors.setOnline(false);
+    await tester.pump(const Duration(seconds: 25));
+    expect(retries, 0);
+    errors.setOnline(true);
+    await tester.pump(const Duration(milliseconds: 500));
+    errors.setOnline(false);
+    await tester.pump(const Duration(seconds: 1));
+    expect(retries, 0);
+    errors.setOnline(true);
+    await tester.pump(const Duration(seconds: 1));
+    expect(retries, 1);
+    expect(errors.lastError.value!.failedTrack!.id, song.id);
+  });
+
+  testWidgets(
+      'offline recovery is cancelled by pause, track change, or timeout',
+      (tester) async {
+    final errors = PlayerErrorHandler();
+    addTearDown(errors.dispose);
+    var retries = 0;
+    var timeouts = 0;
+    errors.onRetryCurrentTrack = () => retries++;
+    errors.onNetworkTimeout = () => timeouts++;
+    final song = _song('offline');
+    for (final action in ['pause', 'skip', 'timeout']) {
+      errors.setOnline(false);
+      errors.registerAttempt(song.id);
+      errors.handleError(PlayerErrorType.networkDropped, 'offline', song);
+      if (action == 'pause') errors.cancelPendingRetry();
+      if (action == 'skip') errors.registerAttempt('another');
+      await tester.pump(const Duration(seconds: 91));
+      errors.setOnline(true);
+      await tester.pump(const Duration(seconds: 1));
+      expect(retries, 0);
+    }
+    expect(timeouts, 1);
+  });
+
+  testWidgets('exhausted network retries preserve the current queue entry',
+      (tester) async {
+    final errors = PlayerErrorHandler();
+    addTearDown(errors.dispose);
+    var stopped = 0;
+    var skips = 0;
+    final song = _song('weak');
+    errors.onNetworkTimeout = () => stopped++;
+    errors.onSkipToNext = () => skips++;
+    for (int i = 0; i < 4; i++) {
+      errors.registerAttempt(song.id);
+      errors.handleError(PlayerErrorType.networkDropped, 'timeout', song);
+      await tester.pump(const Duration(seconds: 10));
+    }
+    expect(stopped, 1);
+    expect(skips, 0);
+  });
+
+  test('short-lived streams must be resolved again before standby activation',
+      () {
+    ResolvedMediaSource source(int? seconds) => ResolvedMediaSource(
+        uri: Uri.parse('https://example.org/stream'),
+        isOffline: false,
+        expiresAt: seconds == null
+            ? null
+            : BigInt.from(
+                DateTime.now().millisecondsSinceEpoch ~/ 1000 + seconds));
+    expect(source(-1).safeToPreload, isFalse);
+    expect(source(10).safeToPreload, isFalse);
+    expect(source(120).safeToPreload, isTrue);
+    expect(source(null).safeToPreload, isTrue);
+  });
+
   final library = Platform.environment['MPV_TEST_LIBRARY'] ??
       (Platform.isWindows
           ? p.absolute('build/windows/x64/runner/Debug/libmpv-2.dll')
@@ -238,8 +349,14 @@ void main() {
       final playbackErrors = <String>[];
       final errorSub = engine.errorStream.listen(playbackErrors.add);
       var completions = 0;
-      final completionSub =
-          engine.completionStream.listen((_) => completions++);
+      if (mode == 'completed') {
+        engine.crossfadeDuration = const Duration(milliseconds: 1500);
+      }
+      Duration? completionPosition;
+      final completionSub = engine.completionStream.listen((_) {
+        completionPosition = engine.recoveryPosition;
+        completions++;
+      });
       await engine.setVolume(0);
       var sent = 0;
       var requests = 0;
@@ -352,6 +469,11 @@ void main() {
           expect(engine.position, greaterThan(const Duration(seconds: 2)));
         }
         expect(completions, mode == 'completed' ? 1 : 0);
+        if (mode == 'completed') {
+          expect(completionPosition,
+              greaterThan(const Duration(milliseconds: 1200)),
+              reason: 'No standby track: do not cut the song off for a fade.');
+        }
         if (mode == 'reconnect') expect(requests, greaterThan(1));
         if (mode == 'playing') {
           final resumeAt = engine.position;

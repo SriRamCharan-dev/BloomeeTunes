@@ -56,6 +56,40 @@ class PlayerErrorHandler {
   final RetryConfig _retryConfig = const RetryConfig();
 
   Timer? _reconnectionTimer;
+  bool _online = true;
+  bool _waitingForNetwork = false;
+
+  // Connectivity is a hint, not a reason to restart a healthy player.
+  // While offline preserve the queue and wait for the route to return.
+  void setOnline(bool online) {
+    if (_online == online) return;
+    _online = online;
+    if (online && _waitingForNetwork) {
+      _scheduleNetworkCheck(const Duration(milliseconds: 750));
+    }
+  }
+
+  void _scheduleNetworkCheck(Duration delay) {
+    _waitingForNetwork = true;
+    _reconnectionTimer?.cancel();
+    _reconnectionTimer = Timer(delay, () {
+      if (!_online) return; // Offline deadline still owns cancellation.
+      cancelPendingRetry();
+      onRetryCurrentTrack?.call();
+    });
+  }
+
+  Timer? _offlineDeadline;
+
+  void _waitOffline() {
+    _waitingForNetwork = true;
+    _offlineDeadline = Timer(const Duration(seconds: 90), () {
+      cancelPendingRetry();
+      onNetworkTimeout?.call();
+    });
+  }
+
+  void Function()? onNetworkTimeout;
 
   // --- Deterministic State Machine Tracking ---
   int _currentAttemptSequence = 0;
@@ -76,8 +110,7 @@ class PlayerErrorHandler {
   void registerAttempt(String trackId) {
     // A pending retry belongs to the previous load. Switching tracks or
     // retrying explicitly must not let its timer restart the new selection.
-    _reconnectionTimer?.cancel();
-    _reconnectionTimer = null;
+    cancelPendingRetry();
     _currentAttemptSequence++;
 
     if (_currentTrackId != trackId) {
@@ -101,6 +134,13 @@ class PlayerErrorHandler {
         msg.contains('timeout') ||
         msg.contains('unreachable') ||
         msg.contains('socket') ||
+        msg.contains('failed host lookup') ||
+        msg.contains('network is down') ||
+        msg.contains('network error') ||
+        msg.contains('connection refused') ||
+        msg.contains('connection lost') ||
+        msg.contains('timed out') ||
+        msg.contains('name resolution') ||
         msg.contains('tcp:') ||
         msg.contains('abnormal eof') ||
         error is SocketException ||
@@ -156,6 +196,13 @@ class PlayerErrorHandler {
       onClearCachedSource?.call(track.id);
     }
 
+    final network = type == PlayerErrorType.networkDropped ||
+        type == PlayerErrorType.bufferingError;
+    if (network && !_online) {
+      _waitOffline();
+      return;
+    }
+
     if (_currentTrackRetries < _retryConfig.maxRetriesPerTrack) {
       _currentTrackRetries++;
       final delay = _calculateRetryDelay(_currentTrackRetries - 1);
@@ -166,11 +213,19 @@ class PlayerErrorHandler {
 
       _reconnectionTimer?.cancel();
       _reconnectionTimer = Timer(delay, () {
+        if (network && !_online) {
+          _currentTrackRetries--;
+          _waitOffline();
+          return;
+        }
         dev.log(
             'Retrying playback for ${track.title} (attempt $_currentTrackRetries)',
             name: 'PlayerErrorHandler');
         onRetryCurrentTrack?.call();
       });
+    } else if (network && onNetworkTimeout != null) {
+      // An exhausted network retry budget must not consume the playlist.
+      onNetworkTimeout!();
     } else {
       _handleTrackTotalFailure(track);
     }
@@ -235,13 +290,15 @@ class PlayerErrorHandler {
   }
 
   void cancelPendingRetry() {
+    _waitingForNetwork = false;
+    _offlineDeadline?.cancel();
+    _offlineDeadline = null;
     _reconnectionTimer?.cancel();
     _reconnectionTimer = null;
   }
 
   void resetCircuitBreaker() {
-    _reconnectionTimer?.cancel();
-    _reconnectionTimer = null;
+    cancelPendingRetry();
     _currentTrackId = null;
     _currentTrackRetries = 0;
     _consecutiveTrackFailures = 0;
@@ -252,7 +309,7 @@ class PlayerErrorHandler {
   void clearError() => lastError.add(null);
 
   void dispose() {
-    _reconnectionTimer?.cancel();
+    cancelPendingRetry();
     lastError.close();
   }
 }

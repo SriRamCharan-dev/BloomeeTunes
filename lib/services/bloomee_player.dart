@@ -25,6 +25,7 @@ import 'package:Bloomee/services/meta_resolver/smart_track_replacement_service.d
 import 'package:Bloomee/services/discord_service.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:async/async.dart';
 import 'package:easy_debounce/easy_debounce.dart';
 import 'package:easy_debounce/easy_throttle.dart';
@@ -89,6 +90,17 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   // ── Preload identity ───────────────────────────────────────────────────────
   String? _preloadedTrackId;
   bool _preloadedTrackOffline = false;
+  ResolvedMediaSource? _standbySource;
+  bool _renewedStandby = false;
+  StreamSubscription<List<ConnectivityResult>>? _networkSub;
+  bool _needsReload = false;
+  int _intent = 0;
+
+  bool _canActivate(String? id) =>
+      id != null &&
+      id == _preloadedTrackId &&
+      engine.isPreloaded &&
+      (_standbySource?.safeToPreload ?? false);
   // The track a preload was last started for (in flight or done).
   String? _preloadTargetId;
 
@@ -225,8 +237,11 @@ class BloomeeMusicPlayer extends BaseAudioHandler
         case AudioInterruptionType.pause:
         case AudioInterruptionType.unknown:
           // Both map to "pause" on begin — the distinction matters only on END.
-          _shouldResumeAfterInterruption = engine.playing;
-          engine.pause(); // fire-and-forget — engine queues the command
+          _shouldResumeAfterInterruption |= _playRequested;
+          _playRequested = false;
+          ++_intent;
+          _errorHandler.cancelPendingRetry();
+          unawaited(engine.pause());
       }
       return;
     }
@@ -256,15 +271,13 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   /// Re-requests audio focus and resumes playback after an interruption ends.
   /// Called fire-and-forget from the synchronous handler.
   void _resumePlaybackAfterInterruption() {
-    _activateAudioSession().then((granted) {
-      if (granted && !_isDisposed) engine.play();
-    }).catchError((Object e) {
+    play().catchError((Object e) {
       log('Resume after interruption failed: $e', name: 'BloomeeMusicPlayer');
     });
   }
 
   void _onHeadphonesUnplugged() {
-    if (!_isDisposed) engine.pause();
+    if (!_isDisposed) unawaited(pause());
   }
 
   // ─── Audio Session Activation ──────────────────────────────────────────────
@@ -368,9 +381,23 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     _replacements =
         SmartTrackReplacementService.create(ServiceLocator.pluginService);
 
+    engine.canStartCrossfade = () =>
+        _playRequested &&
+        !_isLoadingTrack &&
+        _canActivate(_queueManager.peekNext(loopMode: loopMode.value)?.id);
+    _errorHandler.onClearCachedSource = (_) => _resolver.invalidate();
+    _errorHandler.onNetworkTimeout = () {
+      if (_isDisposed || !_playRequested) return;
+      _needsReload = true;
+      unawaited(pause());
+      SnackbarService.showMessage(
+          'Connection interrupted. Press play to resume.');
+    };
     _errorHandler.onSkipToNext = _internalSkipToNext;
     _errorHandler.onRetryCurrentTrack = _retryCurrentTrack;
     _errorHandler.onStopPlayback = () async {
+      _playRequested = false;
+      ++_intent;
       _playCompleter?.operation.cancel();
       _playCompleter = null;
       _currentResolveOp?.cancel();
@@ -394,6 +421,13 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   // ─── Subscriptions ─────────────────────────────────────────────────────────
 
   void _initSubscriptions() {
+    _networkSub?.cancel();
+    final handler = _errorHandler;
+    _networkSub = Connectivity().onConnectivityChanged.listen((routes) {
+      if (_isDisposed || !identical(handler, _errorHandler)) return;
+      handler
+          .setOnline(routes.any((route) => route != ConnectivityResult.none));
+    }, onError: (Object _) => handler.setOnline(true));
     // Combine engine state signals into a single broadcast.
     _engineStateSub = Rx.combineLatest4(
       engine.stateStream,
@@ -414,12 +448,26 @@ class BloomeeMusicPlayer extends BaseAudioHandler
           engine.playing) {
         final track = _queueManager.currentTrack;
         if (track != null) _errorHandler.markTrackSuccess(track.id);
+        // Renew a short-lived URL once near the end. Never restart a
+        // healthy current track just because the network route changed.
+        if (!_isLoadingTrack &&
+            !_renewedStandby &&
+            _standbySource?.expiresAt != null &&
+            engine.duration > Duration.zero &&
+            engine.duration - pos <=
+                engine.crossfadeDuration + const Duration(seconds: 25) &&
+            !_standbySource!.safeToPreload) {
+          _renewedStandby = true;
+          _preResolveNextTrack();
+        }
       }
     });
 
     _completionSub = engine.completionStream.listen((_) => _onTrackCompleted());
 
     _errorSub = engine.errorStream.listen((error) {
+      if (_isDisposed || engine.state != EngineState.error) return;
+      _needsReload = true;
       log('Engine error: $error', name: 'BloomeeMusicPlayer');
       final track = _queueManager.currentTrack;
       if (track != null) {
@@ -522,17 +570,23 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   @override
   Future<void> play() async {
     if (_isDisposed) return;
+    final intent = ++_intent;
     _playRequested = true;
     _errorHandler.resetCircuitBreaker();
     _shouldResumeAfterInterruption = false;
     final granted = await _activateAudioSession();
+    if (_isDisposed || intent != _intent || !_playRequested) return;
     if (!granted) {
+      _playRequested = false;
       SnackbarService.showMessage('Audio focus denied. Cannot start playback.');
       return;
     }
     // Cold resume: engine has nothing loaded, but queue has a track
     // (happens after session restore). Resolve and play the current track.
-    if (engine.state == EngineState.idle || engine.state == EngineState.error) {
+    if (_isLoadingTrack) return;
+    if (_needsReload ||
+        engine.state == EngineState.idle ||
+        engine.state == EngineState.error) {
       final track = _queueManager.currentTrack;
       if (track != null) {
         await _enqueuePlayTrack(track,
@@ -548,6 +602,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   @override
   Future<void> pause() async {
     if (_isDisposed) return;
+    ++_intent;
     _playRequested = false;
     _errorHandler.cancelPendingRetry();
     // Manual pause clears any pending auto-resume.
@@ -575,6 +630,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
 
   @override
   Future<void> stop() async {
+    ++_intent;
     _playRequested = false;
     _retryPosition = Duration.zero;
     _errorHandler.resetCircuitBreaker();
@@ -623,6 +679,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   // ─── Core Play Dispatch ────────────────────────────────────────────────────
 
   void _clearPreloadedMarker() {
+    _standbySource = null;
     _preloadedTrackId = null;
     _preloadedTrackOffline = false;
     _preloadTargetId = null;
@@ -634,7 +691,12 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     Duration? initialPosition,
   }) {
     if (_isDisposed) return Future.value();
+    ++_intent;
     _playRequested = doPlay;
+    _needsReload = false;
+    _renewedStandby = false;
+    _preResolveOp?.cancel();
+    _preResolveOp = null;
     _retryPosition = initialPosition ?? Duration.zero;
     // Every track change (skip, auto-advance, jump) funnels through here.
     _schedulePersist();
@@ -667,9 +729,6 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     if (!alive()) return;
 
     var resolvedTrack = track;
-    final canUsePreloaded = engine.isPreloaded &&
-        _preloadedTrackId != null &&
-        _preloadedTrackId == track.id;
 
     try {
       _updateCurrentTrack(track);
@@ -678,6 +737,8 @@ class BloomeeMusicPlayer extends BaseAudioHandler
         final granted = await _activateAudioSession();
         if (!alive()) return;
         if (!granted) {
+          _playRequested = false;
+          _needsReload = true;
           SnackbarService.showMessage(
               'Audio focus denied. Cannot start playback.');
           return complete();
@@ -689,15 +750,19 @@ class BloomeeMusicPlayer extends BaseAudioHandler
       isResolving.add(true);
 
       EngineResult result;
+      final canUsePreloaded = _canActivate(track.id);
 
       if (canUsePreloaded) {
         isOffline.add(_preloadedTrackOffline);
-        result = engine.crossfadeDuration > Duration.zero && _playRequested
+        result = engine.hasFadeSource &&
+                engine.crossfadeDuration > Duration.zero &&
+                _playRequested
             ? await engine.crossfadeToPreloaded(engine.crossfadeDuration)
-            : await engine.activatePreloaded(
-                autoPlay: doPlay && _playRequested);
+            : await engine.activatePreloaded(autoPlay: _playRequested);
+        if (!alive()) return;
         _clearPreloadedMarker();
       } else {
+        _clearPreloadedMarker();
         await engine.stop(keepLoadingState: true);
         if (!alive()) return;
 
@@ -733,6 +798,8 @@ class BloomeeMusicPlayer extends BaseAudioHandler
 
       if (result is EngineFailure) {
         isResolving.add(false);
+        _needsReload = true;
+        if (!_playRequested) return complete();
         _errorHandler.handleError(
           _errorHandler.categorizeError(result.error),
           result.error.toString(),
@@ -749,26 +816,31 @@ class BloomeeMusicPlayer extends BaseAudioHandler
       }
 
       if (!alive()) return;
-      if (!canUsePreloaded && doPlay && _playRequested) {
+      if (_playRequested && (!canUsePreloaded || !engine.playing)) {
         await engine.play();
       } else if (!_playRequested) {
         await engine.pause();
       }
 
+      if (!alive()) return;
       isResolving.add(false);
       _errorHandler.clearError();
       _preResolveNextTrack();
       _checkRelatedSongs();
       complete();
     } on TimeoutException catch (e) {
-      isResolving.add(false);
       if (!alive()) return;
+      isResolving.add(false);
+      _needsReload = true;
+      if (!_playRequested) return complete();
       _errorHandler.handleError(
           PlayerErrorType.networkDropped, 'Network timeout', track, e);
       complete();
     } catch (e, stack) {
-      isResolving.add(false);
       if (!alive()) return;
+      isResolving.add(false);
+      _needsReload = true;
+      if (!_playRequested) return complete();
       log('Play failed: ${track.title}: $e',
           name: 'BloomeeMusicPlayer', stackTrace: stack);
       _errorHandler.handleError(
@@ -858,6 +930,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     if (engine.bypassMixer) return;
     final next = _queueManager.peekNext(loopMode: loopMode.value);
     _preResolveOp?.cancel();
+    _clearPreloadedMarker();
     _preloadTargetId = next?.id;
     if (next == null) {
       _clearPreloadedMarker();
@@ -871,7 +944,12 @@ class BloomeeMusicPlayer extends BaseAudioHandler
       // [track] is a replacement if [next] was unavailable; the queue
       // already holds it in [next]'s place.
       final (track, source) = resolved;
-      if (_isDisposed || op.isCanceled) return;
+      if (_isDisposed || op.isCanceled || !identical(_preResolveOp, op)) return;
+      if (!source.safeToPreload) {
+        _standbySource = source;
+        await engine.clearPreload();
+        return;
+      }
       if (_queueManager.peekNext(loopMode: loopMode.value)?.id != track.id) {
         _clearPreloadedMarker();
         engine.clearPreload(); // ignore: discarded_futures
@@ -880,6 +958,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
       final ok =
           await engine.preloadNext(source.uri, httpHeaders: source.headers);
       if (!_isDisposed && ok && identical(_preResolveOp, op)) {
+        _standbySource = source;
         _preloadedTrackId = track.id;
         _preloadedTrackOffline = source.isOffline;
       }
@@ -893,15 +972,22 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   // ─── Completion / Auto-Next ────────────────────────────────────────────────
 
   void _onTrackCompleted() {
-    if (loopMode.value == LoopMode.one || _isAdvancing) return;
+    if (!_playRequested ||
+        _isDisposed ||
+        loopMode.value == LoopMode.one ||
+        _isAdvancing) return;
+    final intent = _intent;
     _isAdvancing = true;
     Future.microtask(() async {
       try {
+        if (_isDisposed || !_playRequested || intent != _intent) return;
         final advanced = _queueManager.advanceToNext(loopMode: loopMode.value);
         if (advanced) {
           final next = _queueManager.currentTrack;
           if (next != null) await _enqueuePlayTrack(next, doPlay: true);
         } else {
+          _playRequested = false;
+          _retryPosition = Duration.zero;
           await engine.stop();
         }
       } finally {
@@ -1069,6 +1155,9 @@ class BloomeeMusicPlayer extends BaseAudioHandler
         final next = _queueManager.currentTrack;
         if (next != null) await _enqueuePlayTrack(next, doPlay: true);
       } else {
+        _playRequested = false;
+        ++_intent;
+        _retryPosition = Duration.zero;
         _playCompleter?.operation.cancel();
         _playCompleter = null;
         _currentResolveOp?.cancel();
@@ -1095,6 +1184,9 @@ class BloomeeMusicPlayer extends BaseAudioHandler
         final prev = _queueManager.currentTrack;
         if (prev != null) await _enqueuePlayTrack(prev, doPlay: true);
       } else {
+        _playRequested = false;
+        ++_intent;
+        _retryPosition = Duration.zero;
         _playCompleter?.operation.cancel();
         _playCompleter = null;
         await engine.stop();
@@ -1292,7 +1384,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     // Always persist queue before the OS kills us — this is our last chance.
     await _queueManager.persistQueueState();
     // Keep playing in background — only stop if nothing is active.
-    if (!engine.playing) {
+    if (!engine.playing && !_playRequested) {
       await stop();
       await _cleanup();
     }
@@ -1318,6 +1410,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     _relatedSongTimer = null;
 
     await Future.wait([
+      _networkSub?.cancel() ?? Future.value(),
       _engineStateSub?.cancel() ?? Future.value(),
       _completionSub?.cancel() ?? Future.value(),
       _errorSub?.cancel() ?? Future.value(),

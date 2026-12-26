@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:developer';
 import 'android_spatial.dart';
 import 'spatial_audio.dart';
+import 'playback_watchdog.dart';
 
 import 'package:media_kit/media_kit.dart';
 import 'package:rxdart/rxdart.dart';
@@ -190,6 +191,34 @@ class PlayerEngine {
   double _playerAVolume = 100.0;
   double _playerBVolume = 100.0;
   bool _hasMedia = false;
+  int _preloadEpoch = 0;
+  int _pauseEpoch = 0;
+  bool Function()? canStartCrossfade;
+  bool get hasFadeSource =>
+      _hasMedia &&
+      _active.state.playing &&
+      !_active.state.completed &&
+      _standbyPreloaded &&
+      !_standby.state.buffering;
+  late final _watchdog = PlaybackWatchdog(() {
+    // A late network recovery must not start audio under a pending retry.
+    unawaited(_active.pause().catchError((_) {}));
+    _triggerEngineFailure('Playback timeout: position stopped advancing');
+  });
+
+  void _watchPlayback() {
+    _watchdog.start(() {
+      if (_disposed ||
+          !_hasMedia ||
+          _switchingTrack ||
+          _isTransitioning ||
+          state == EngineState.completed ||
+          state == EngineState.error ||
+          _active.state.completed) return null;
+      // Watch the native clock, not queued UI position events.
+      return _active.state.position;
+    });
+  }
 
   /// Last native error message per player. media_kit also reports errors mpv
   /// recovers from (e.g. a reconnected `tcp:` read), so a diagnostic only
@@ -283,6 +312,9 @@ class PlayerEngine {
         // and in-memory bytes, including the paused standby player.
         await native.setProperty('cache-on-disk', 'no');
         await native.setProperty('cache', 'auto');
+        // Refill after an underrun without delaying normal local playback.
+        await native.setProperty('cache-pause', 'yes');
+        await native.setProperty('cache-pause-wait', '2');
         await native.setProperty('cache-secs', '20');
         await native.setProperty('demuxer-readahead-secs', '20');
         await native.setProperty('demuxer-max-bytes', '${4 * 1024 * 1024}');
@@ -384,12 +416,20 @@ class PlayerEngine {
   }
 
   void _checkCrossfadeTrigger(Duration pos) {
-    if (_disposed || !_hasMedia || crossfadeDuration <= Duration.zero) return;
+    if (_disposed ||
+        !_hasMedia ||
+        crossfadeDuration <= Duration.zero ||
+        !_standbyPreloaded ||
+        _standby.state.buffering ||
+        _standby.state.completed ||
+        !_active.state.playing ||
+        _switchingTrack ||
+        !(canStartCrossfade?.call() ?? true)) return;
     if (_crossfadeTriggered || _isTransitioning || _loopMode == LoopMode.one) {
       return;
     }
     final dur = _durationSubject.value;
-    if (dur <= Duration.zero) return;
+    if (dur <= crossfadeDuration) return;
     final remaining = dur - pos;
     if (remaining <= crossfadeDuration && remaining.inMilliseconds > 50) {
       _crossfadeTriggered = true;
@@ -399,6 +439,7 @@ class PlayerEngine {
 
   void _triggerEngineFailure(String error) {
     if (_disposed || state == EngineState.error) return;
+    _watchdog.stop();
     _hasMedia = false;
     _suppressIdleUntilMediaLoads = false;
     _playingSubject.add(false);
@@ -417,6 +458,8 @@ class PlayerEngine {
   /// Starts a switch to another track: from here on, a failure belongs to
   /// the incoming track, which has not played anything yet.
   void _beginTrackSwitch() {
+    _watchdog.stop();
+    ++_preloadEpoch;
     _switchingTrack = true;
     _lastPlaybackPosition = Duration.zero;
   }
@@ -440,6 +483,7 @@ class PlayerEngine {
 
   void _handleCompletion() {
     if (_disposed || !_hasMedia || _loopMode == LoopMode.one) return;
+    _watchdog.stop();
     _stateSubject.add(EngineState.completed);
     _completionController.add(null);
   }
@@ -498,6 +542,8 @@ class PlayerEngine {
       Duration? initialPosition}) async {
     if (_disposed) return EngineFailure('Engine disposed');
     _switchingTrack = false;
+    _watchdog.stop();
+    ++_preloadEpoch;
     _lastPlaybackPosition = initialPosition ?? Duration.zero;
     final gen = ++_generation;
     _nativeDiagnostics.remove(_active);
@@ -526,6 +572,7 @@ class PlayerEngine {
       if (_disposed || _generation != gen) return EngineCanceled();
 
       _hasMedia = true;
+      if (autoPlay) _watchPlayback();
       // Filters were applied before open to avoid rebuilding a live graph.
       _deriveState();
       return EngineSuccess();
@@ -560,6 +607,7 @@ class PlayerEngine {
     _beginTrackSwitch();
     final oldPlayer = _active;
     final newPlayer = _standby;
+    final pauseEpoch = _pauseEpoch;
     final nextUri = _preloadedNextUri!;
     final nextHeaders = _preloadedNextHeaders;
 
@@ -572,7 +620,7 @@ class PlayerEngine {
       await newPlayer.setVolume(_userVolume * 100.0);
       if (_generation != gen || _disposed) return EngineCanceled();
 
-      if (autoPlay) {
+      if (autoPlay && pauseEpoch == _pauseEpoch) {
         try {
           await newPlayer.play();
         } catch (e) {
@@ -580,7 +628,7 @@ class PlayerEngine {
               name: 'PlayerEngine');
           await newPlayer.open(
               Media(nextUri.toString(), httpHeaders: nextHeaders),
-              play: true);
+              play: pauseEpoch == _pauseEpoch);
         }
       }
 
@@ -591,6 +639,11 @@ class PlayerEngine {
       _hasMedia = true;
 
       _swapActivePlayer();
+      if (pauseEpoch != _pauseEpoch) {
+        await newPlayer.pause();
+      } else if (autoPlay) {
+        _watchPlayback();
+      }
       // FIX M-09: Apply EQ to the newly active player after swap.
       if (_eqEnabled || spatialMode != SpatialMode.off) {
         await _applyEqualizerToPlayer(_active);
@@ -635,37 +688,42 @@ class PlayerEngine {
 
     final oldPlayer = _active;
     final newPlayer = _standby;
+    final pauseEpoch = _pauseEpoch;
     final oldStartVol = _aIsActive ? _playerAVolume : _playerBVolume;
     final nextUri = _preloadedNextUri!;
     final nextHeaders = _preloadedNextHeaders;
 
     try {
       await newPlayer.setVolume(0.0);
+      if (_generation != gen || _disposed) return EngineCanceled();
       try {
-        await newPlayer.play();
+        if (pauseEpoch == _pauseEpoch) await newPlayer.play();
       } catch (e) {
         log('Socket dropped while idle on standby. Executing fallback re-open.',
             name: 'PlayerEngine');
         await newPlayer.open(
             Media(nextUri.toString(), httpHeaders: nextHeaders),
-            play: true);
+            play: pauseEpoch == _pauseEpoch);
       }
 
-      if (_generation != gen || _disposed) {
-        _stopPlayer(newPlayer);
-        return EngineCanceled();
-      }
+      if (_generation != gen || _disposed) return EngineCanceled();
 
       _standbyPreloaded = false;
       _preloadedNextUri = null;
       _hasMedia = true;
 
       _swapActivePlayer();
+      if (pauseEpoch != _pauseEpoch) {
+        await newPlayer.pause();
+      } else {
+        _watchPlayback();
+      }
       // FIX M-09: Apply EQ to the new active player immediately after swap.
       if (_eqEnabled || spatialMode != SpatialMode.off) {
         await _applyEqualizerToPlayer(_active);
       }
 
+      if (_disposed || _generation != gen) return EngineCanceled();
       _oldPlayerFader.fade(oldPlayer, oldStartVol, 0.0, duration);
       _newPlayerFader.fade(newPlayer, 0.0, _userVolume * 100.0, duration);
 
@@ -674,8 +732,10 @@ class PlayerEngine {
           _oldPlayerFader.cancel();
           _newPlayerFader.cancel();
           await _stopPlayer(oldPlayer);
+          if (_disposed || _generation != gen) return;
           await oldPlayer.setVolume(_userVolume * 100.0).catchError((_) {});
           await newPlayer.setVolume(_userVolume * 100.0).catchError((_) {});
+          if (_disposed || _generation != gen) return;
           _isTransitioning = false;
 
           if (_pendingPreloadUri != null) {
@@ -729,7 +789,9 @@ class PlayerEngine {
     if (_disposed) return;
     _switchingTrack = false;
     _lastPlaybackPosition = Duration.zero;
-    ++_generation;
+    final gen = ++_generation;
+    ++_preloadEpoch;
+    _watchdog.stop();
     _nativeDiagnostics.clear();
 
     _oldPlayerFader.cancel();
@@ -755,23 +817,34 @@ class PlayerEngine {
 
     try {
       await Future.wait([_playerA.stop(), _playerB.stop()]);
+      if (_disposed || gen != _generation) return;
       final vol = _userVolume * 100.0;
       await Future.wait([_playerA.setVolume(vol), _playerB.setVolume(vol)]);
     } catch (e) {
       log('Stop error: $e', name: 'PlayerEngine');
     }
 
-    if (!keepLoadingState) _stateSubject.add(EngineState.idle);
+    if (!_disposed && gen == _generation && !keepLoadingState) {
+      _stateSubject.add(EngineState.idle);
+    }
   }
 
   Future<void> play() async {
     if (_disposed) return;
+    _watchPlayback();
     await _active.play();
   }
 
   Future<void> pause() async {
     if (_disposed) return;
-    await _active.pause();
+    ++_pauseEpoch;
+    _watchdog.stop();
+    if (_isTransitioning || _switchingTrack) {
+      // A disconnect or phone call must silence both sides of the fade.
+      await Future.wait([_playerA.pause(), _playerB.pause()]);
+    } else {
+      await _active.pause();
+    }
   }
 
   Future<void> seek(Duration position) async {
@@ -819,6 +892,14 @@ class PlayerEngine {
       return true;
     }
 
+    final epoch = ++_preloadEpoch;
+    final target = _standby;
+    bool current() =>
+        !_disposed &&
+        epoch == _preloadEpoch &&
+        identical(target, _standby) &&
+        !bypassMixer;
+    _standbyPreloaded = false;
     if (_isTransitioning) {
       _pendingPreloadUri = uri;
       _pendingPreloadHeaders = httpHeaders;
@@ -829,21 +910,24 @@ class PlayerEngine {
 
     try {
       await _nativeConfiguration;
-      if (_disposed) return false;
-      await _prepareAudio(_standby);
-      if (_disposed || bypassMixer) return false;
-      _nativeDiagnostics.remove(_standby);
-      await _standby.setVolume(0);
-      await _standby.open(Media(uri.toString(), httpHeaders: httpHeaders),
+      if (!current()) return false;
+      await _prepareAudio(target);
+      if (!current()) return false;
+      _nativeDiagnostics.remove(target);
+      await target.setVolume(0);
+      if (!current()) return false;
+      await target.open(Media(uri.toString(), httpHeaders: httpHeaders),
           play: false);
+      if (!current()) return false;
       _preloadedNextUri = uri;
       _preloadedNextHeaders = httpHeaders;
       _standbyPreloaded = true;
       _pendingPreloadUri = null;
       _pendingPreloadHeaders = null;
-      log('Preloaded next track: $uri', name: 'PlayerEngine');
+      log('Next track preloaded', name: 'PlayerEngine');
       return true;
     } catch (e) {
+      if (!current()) return false;
       log('Preload failed: $e', name: 'PlayerEngine');
       _preloadedNextUri = null;
       _preloadedNextHeaders = null;
@@ -853,12 +937,13 @@ class PlayerEngine {
   }
 
   Future<void> clearPreload() async {
+    ++_preloadEpoch;
     _preloadedNextUri = null;
     _preloadedNextHeaders = null;
     _standbyPreloaded = false;
     _pendingPreloadUri = null;
     _pendingPreloadHeaders = null;
-    if (!_isTransitioning) await _stopPlayer(_standby);
+    if (!_isTransitioning && !_switchingTrack) await _stopPlayer(_standby);
   }
 
   bool get isPreloaded => _standbyPreloaded || _pendingPreloadUri != null;
@@ -997,6 +1082,7 @@ class PlayerEngine {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _watchdog.stop();
     ++_generation;
 
     _oldPlayerFader.dispose();

@@ -22,12 +22,20 @@ class ResolvedMediaSource {
   final Uri uri;
   final bool isOffline;
   final bool atmos;
+  final BigInt? expiresAt;
+
+  // Plugins report Unix seconds. Never activate an expired standby source.
+  bool get safeToPreload =>
+      expiresAt == null ||
+      expiresAt! >
+          BigInt.from(DateTime.now().millisecondsSinceEpoch ~/ 1000 + 15);
   final Map<String, String>? headers;
 
   const ResolvedMediaSource({
     required this.uri,
     required this.isOffline,
     this.atmos = false,
+    this.expiresAt,
     this.headers,
   });
 }
@@ -200,6 +208,7 @@ class MediaResolverService {
         return ResolvedMediaSource(
           uri: uri,
           isOffline: false,
+          expiresAt: selectedStream?.expiresAt,
           atmos: selectedStream != null &&
               StreamQualitySelector.isAtmos(selectedStream),
           headers: selectedStream == null
