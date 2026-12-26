@@ -138,18 +138,42 @@ Future<void> setupPlayerCubit() async {
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   GestureBinding.instance.resamplingEnabled = true;
-  await DesktopWindow.initialize();
+  final stage = ValueNotifier('Starting audio engine');
+  if (io.Platform.isAndroid) {
+    runApp(MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: Scaffold(
+        backgroundColor: const Color(0xFF090F20),
+        body: Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const CircularProgressIndicator(color: Color(0xFF9AB8FF)),
+          const SizedBox(height: 22),
+          ValueListenableBuilder<String>(
+            valueListenable: stage,
+            builder: (_, label, child) =>
+                Text(label, style: const TextStyle(color: Colors.white)),
+          ),
+        ])),
+      ),
+    ));
+    await WidgetsBinding.instance.endOfFrame;
+  }
   try {
+    await DesktopWindow.initialize();
     MediaKit.ensureInitialized();
-    await bootstrapApp();
+    stage.value = 'Opening music library';
+    await bootstrapApp(onStage: (label) => stage.value = label)
+        .timeout(const Duration(seconds: 60));
     unawaited(setHighRefreshRate());
-    await setupPlayerCubit();
+    stage.value = 'Connecting to audio service';
+    await setupPlayerCubit().timeout(const Duration(seconds: 30));
     unawaited(DiscordService.initialize());
     unawaited(DesktopWindow.attach());
     runApp(WindowFrame(child: MyApp(initialFiles: arguments)));
   } catch (error, stack) {
     debugPrint('Application startup failed: $error\n$stack');
-    runApp(WindowFrame(child: StartupFailureApp(details: '$error')));
+    runApp(WindowFrame(
+        child: StartupFailureApp(details: '${stage.value}: $error')));
   }
 }
 

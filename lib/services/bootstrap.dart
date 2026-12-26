@@ -18,7 +18,8 @@ import 'package:path_provider/path_provider.dart';
 /// - Open the Isar database via [DBProvider].
 /// - Schedule periodic DB maintenance tasks.
 /// - Wire the [ServiceLocator] and initialize the plugin system.
-Future<void> bootstrapApp() async {
+Future<void> bootstrapApp({void Function(String)? onStage}) async {
+  onStage?.call("Loading native libraries");
   // Initialize flutter_rust_bridge before any Rust API call.
   await RustLib.init();
 
@@ -26,10 +27,12 @@ Future<void> bootstrapApp() async {
   final String appSuppPath = (await getApplicationSupportDirectory()).path;
 
   // Open DB and schedule maintenance.
+  onStage?.call("Opening database");
   await DBProvider.init(
       appSupportPath: appSuppPath, appDocumentsPath: appDocPath);
 
   // DI wiring (registers singletons).
+  onStage?.call("Preparing music library");
   await ServiceLocator.setup();
   await DBProvider.scheduleMaintenance(
       runMaintenance: ServiceLocator.backupRepository.runMaintenance);
@@ -54,6 +57,7 @@ Future<void> bootstrapApp() async {
   //   Creates Rust PluginManager → connects event bus →
   //   preloads storage from Isar → starts storage event handler.
   try {
+    onStage?.call("Starting music providers");
     await ServiceLocator.initializePluginSystem();
     log('Plugin system initialized successfully', name: 'Bootstrap');
   } catch (e, stack) {
@@ -63,6 +67,7 @@ Future<void> bootstrapApp() async {
         error: e, stackTrace: stack, name: 'Bootstrap');
   }
 
+  onStage?.call("Loading preferences");
   // Auto-scan local music folders if enabled (fire-and-forget).
   try {
     final settingsDao = SettingsDAO(DBProvider.db);

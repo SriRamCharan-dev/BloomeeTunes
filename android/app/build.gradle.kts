@@ -103,3 +103,13 @@ android {
 flutter {
     source = "../.."
 }
+
+// An APK without the Flutter registry can install but never initialize audio.
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    doFirst {
+        val registry = project.file("src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java")
+        check(registry.isFile && registry.readText().contains("AudioServicePlugin")) {
+            "Missing Flutter audio plugin registration. Build with flutter build apk."
+        }
+    }
+}
