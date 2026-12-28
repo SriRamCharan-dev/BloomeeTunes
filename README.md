@@ -22,6 +22,34 @@ Personal fork of **[HemantKArya/BloomeeTunes](https://github.com/HemantKArya/Blo
 
 ---
 
+## 📸 Screenshots
+
+<div align="center">
+
+| Afterglow Launcher Icon | Mobile Now Playing | Playback Island (Compact) | Playback Island (Expanded) |
+| :---: | :---: | :---: | :---: |
+| <img src="./assets/docs/afterglow_icon.png" width="180" alt="Afterglow 5-Bar Wave Icon" /> | <img src="./assets/docs/afterglow_now_playing.jpg" width="180" alt="Afterglow Mobile Now Playing" /> | <img src="./assets/docs/playback_island.png" width="180" alt="Android Playback Island Compact" /> | <img src="./assets/docs/playback_island_expanded.png" width="180" alt="Android Playback Island Expanded" /> |
+
+</div>
+
+<details>
+<summary><b>More Views (Desktop & Upstream Bloomee Showcase)</b></summary>
+<br/>
+<div align="center">
+  <p>
+    <img src="./assets/docs/playlistview.png" width="48%" alt="Playlist View" />
+    <img src="./assets/docs/artistview.png" width="48%" alt="Artist View" />
+  </p>
+  <p>
+    <img src="./assets/docs/playerview.png" width="48%" alt="Desktop Player View" />
+    <img src="./assets/docs/lyricsview1.png" width="48%" alt="Synced Lyrics View" />
+  </p>
+  <img src="./assets/docs/banner2BloomeScrnShot.png" width="90%" alt="Bloomee Showcase Banner" />
+</div>
+</details>
+
+---
+
 ## ✨ What's New in the Afterglow Personal Edition (`3.2.0-personal.12`)
 
 ### 🫧 Afterglow Liquid Glass UI & Fluid Motion
