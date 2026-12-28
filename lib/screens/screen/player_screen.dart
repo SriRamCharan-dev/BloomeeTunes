@@ -1,3 +1,4 @@
+import 'package:Bloomee/core/theme/liquid_surface.dart';
 import 'dart:async';
 
 import 'package:Bloomee/blocs/downloader/cubit/downloader_cubit.dart';
@@ -97,45 +98,52 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
             elevation: 0,
             foregroundColor: Default_Theme.primaryColor1,
             centerTitle: true,
-            leading: IconButton(
-              style: AppTheme.glassAction,
-              icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32),
-              onPressed: () {
-                if (!isMobile || !_upNextPanelController.collapse()) {
-                  context.read<PlayerOverlayCubit>().hidePlayer();
-                }
-              },
-            ),
+            leading: Padding(
+                padding: const EdgeInsets.all(5),
+                child: LiquidSurface(
+                    child: IconButton(
+                  icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32),
+                  onPressed: () {
+                    if (!isMobile || !_upNextPanelController.collapse()) {
+                      context.read<PlayerOverlayCubit>().hidePlayer();
+                    }
+                  },
+                ))),
             actions: [
-              if (!isMobile)
-                IconButton(
-                  tooltip: l10n.upNextTitle,
-                  onPressed: () =>
-                      setState(() => _desktopQueueOpen = !_desktopQueueOpen),
-                  icon: const Icon(Icons.queue_music_rounded,
-                      size: 22, color: Default_Theme.primaryColor1),
-                ),
-              IconButton(
-                onPressed: () {
-                  final mi = musicPlayer.mediaItem.valueOrNull;
-                  if (mi != null) {
-                    showSegmentsSheet(
-                      context,
-                      trackId: mi.id,
-                      trackDuration: mi.duration ?? Duration.zero,
-                      onSeek: (pos) => musicPlayer.seek(pos),
-                    );
-                  }
-                },
-                icon: const Icon(MingCute.list_check_3_line,
-                    size: 22, color: Default_Theme.primaryColor1),
-              ),
-              IconButton(
-                onPressed: () =>
-                    showMoreBottomSheet(context, musicPlayer.currentMedia),
-                icon: const Icon(MingCute.more_2_fill,
-                    size: 25, color: Default_Theme.primaryColor1),
-              )
+              Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 10),
+                  child: LiquidSurface(
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (!isMobile)
+                      IconButton(
+                        tooltip: l10n.upNextTitle,
+                        onPressed: () => setState(
+                            () => _desktopQueueOpen = !_desktopQueueOpen),
+                        icon: const Icon(Icons.queue_music_rounded,
+                            size: 22, color: Default_Theme.primaryColor1),
+                      ),
+                    IconButton(
+                      onPressed: () {
+                        final mi = musicPlayer.mediaItem.valueOrNull;
+                        if (mi != null) {
+                          showSegmentsSheet(
+                            context,
+                            trackId: mi.id,
+                            trackDuration: mi.duration ?? Duration.zero,
+                            onSeek: (pos) => musicPlayer.seek(pos),
+                          );
+                        }
+                      },
+                      icon: const Icon(MingCute.list_check_3_line,
+                          size: 22, color: Default_Theme.primaryColor1),
+                    ),
+                    IconButton(
+                      onPressed: () => showMoreBottomSheet(
+                          context, musicPlayer.currentMedia),
+                      icon: const Icon(MingCute.more_2_fill,
+                          size: 25, color: Default_Theme.primaryColor1),
+                    )
+                  ]))),
             ],
             title: Column(
               children: [
@@ -571,70 +579,62 @@ class _PlayerControlsRow extends StatelessWidget {
   final BloomeeMusicPlayer musicPlayer;
   const _PlayerControlsRow({required this.musicPlayer});
 
-  Widget _buildControlColumn({required Widget top, required Widget bottom}) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(height: 70, alignment: Alignment.center, child: top),
-        SizedBox(height: 40, child: bottom),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildControlColumn(
-          top: IconButton(
-            icon: const Icon(MingCute.alarm_1_line,
-                color: Default_Theme.primaryColor1, size: 28),
-            onPressed: () => Navigator.push(
-                context, MaterialPageRoute(builder: (_) => const TimerView())),
-          ),
-          bottom: const _LoopControl(),
-        ),
-        _buildControlColumn(
-          top: IconButton(
-            icon: const Icon(MingCute.skip_previous_fill,
-                color: Default_Theme.primaryColor1, size: 35),
-            onPressed: musicPlayer.skipToPrevious,
-          ),
-          bottom: IconButton(
-            icon: const Icon(MingCute.align_center_line,
-                color: Default_Theme.primaryColor1, size: 24),
-            onPressed: () {
-              Navigator.of(context).push(MaterialPageRoute<void>(
-                builder: (_) => const FullscreenLyricsView(),
-              ));
-            },
-          ),
-        ),
-        _buildControlColumn(
-          top: const _PlayPauseButton(),
-          bottom: const SizedBox(height: 40),
-        ),
-        _buildControlColumn(
-          top: IconButton(
-            icon: const Icon(MingCute.skip_forward_fill,
-                color: Default_Theme.primaryColor1, size: 35),
-            onPressed: musicPlayer.skipToNext,
-          ),
-          bottom: IconButton(
-            icon: const Icon(MingCute.settings_6_line,
-                color: Default_Theme.primaryColor1, size: 24),
-            onPressed: () => Navigator.push(context,
-                MaterialPageRoute(builder: (_) => const PlayerSettings())),
-          ),
-        ),
-        _buildControlColumn(
-          top: const _ShuffleControl(),
-          bottom: const _ExternalLinkControl(),
-        ),
-      ],
-    );
+    final l10n = AppLocalizations.of(context)!;
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      SizedBox(
+          height: 70,
+          child:
+              Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+            const _ShuffleControl(),
+            Flexible(
+                child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 218),
+              child: LiquidSurface(
+                  child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                    Expanded(
+                        child: IconButton(
+                            onPressed: musicPlayer.skipToPrevious,
+                            icon: const Icon(Icons.skip_previous_rounded,
+                                size: 32, color: Colors.white))),
+                    const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 6),
+                        child: _PlayPauseButton()),
+                    Expanded(
+                        child: IconButton(
+                            onPressed: musicPlayer.skipToNext,
+                            icon: const Icon(Icons.skip_next_rounded,
+                                size: 32, color: Colors.white))),
+                  ])),
+            )),
+            const _LoopControl(),
+          ])),
+      SizedBox(
+          height: 40,
+          child:
+              Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+            IconButton(
+                tooltip: l10n.timerTitle,
+                icon: const Icon(MingCute.alarm_1_line, size: 22),
+                onPressed: () => Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => const TimerView()))),
+            IconButton(
+                tooltip: l10n.lyricsTitle,
+                icon: const Icon(Icons.lyrics_outlined, size: 22),
+                onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                        builder: (_) => const FullscreenLyricsView()))),
+            IconButton(
+                tooltip: l10n.settingsPlayer,
+                icon: const Icon(MingCute.settings_6_line, size: 22),
+                onPressed: () => Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => const PlayerSettings()))),
+            const _ExternalLinkControl(),
+          ])),
+    ]);
   }
 }
 
@@ -745,7 +745,7 @@ class _PlayPauseButton extends StatelessWidget {
               color: Default_Theme.primaryColor1, size: 32);
         } else if (state.isVisible) {
           return PlayPauseButton(
-            size: 70,
+            size: 58,
             onPause: musicPlayer.pause,
             onPlay: musicPlayer.play,
             isPlaying: state.isPlaying,
@@ -766,10 +766,9 @@ class _PlayPauseButton extends StatelessWidget {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 200),
             curve: Curves.easeOutCubic,
-            width: 70,
-            height: 70,
-            decoration:
-                AppTheme.glass(35, selected: state.isPlaying, opaque: true),
+            width: 58,
+            height: 58,
+            decoration: AppTheme.panel(29, selected: state.isPlaying),
             child: Center(child: SizedBox(width: 32, height: 32, child: child)),
           ),
         );

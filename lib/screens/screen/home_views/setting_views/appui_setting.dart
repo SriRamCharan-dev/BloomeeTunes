@@ -1,3 +1,4 @@
+import 'package:Bloomee/core/theme/liquid_surface.dart';
 import 'package:Bloomee/blocs/settings_cubit/cubit/settings_cubit.dart';
 import 'package:Bloomee/core/di/service_locator.dart';
 import 'package:Bloomee/plugins/blocs/chart/chart_bloc.dart';
@@ -9,6 +10,8 @@ import 'package:Bloomee/services/scrobble/lastfm_api.dart';
 import 'package:Bloomee/screens/screen/home_views/setting_views/setting_shared_widgets.dart';
 import 'package:Bloomee/screens/widgets/snackbar.dart';
 import 'package:flutter/material.dart';
+import 'package:Bloomee/services/db/db_provider.dart';
+import 'package:Bloomee/services/db/dao/settings_dao.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
@@ -90,6 +93,23 @@ class _AppUISettingsState extends State<AppUISettings> {
             physics: const BouncingScrollPhysics(),
             padding: settingsPagePadding(context),
             children: [
+              SettingCard(children: [
+                ValueListenableBuilder<bool>(
+                  valueListenable: LiquidSurface.reduceTransparency,
+                  builder: (context, solid, _) => SettingToggleTile(
+                    icon: Icons.contrast_rounded,
+                    title: 'Reduce transparency',
+                    subtitle: 'Use solid backgrounds for floating controls',
+                    value: solid,
+                    onChanged: (v) async {
+                      await SettingsDAO(DBProvider.db)
+                          .putSettingBool(LiquidSurface.preferenceKey, v);
+                      LiquidSurface.reduceTransparency.value = v;
+                    },
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 16),
               SettingSectionHeader(label: l10n.settingsHomeScreen),
               SettingCard(
                 children: [

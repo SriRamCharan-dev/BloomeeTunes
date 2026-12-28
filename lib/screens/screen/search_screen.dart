@@ -1,3 +1,4 @@
+import 'package:Bloomee/core/theme/liquid_surface.dart';
 // ignore_for_file: public_member_api_docs, sort_constructors_first
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -346,14 +347,11 @@ class _FloatingSearchBarSliver extends StatelessWidget {
       surfaceTintColor: Colors.transparent,
       titleSpacing: 16,
       toolbarHeight: 70,
-      // The bar floats over scrolling results, so it uses a near-opaque fill
-      // instead of a BackdropFilter (which would re-blur every scroll frame).
       title: Focus(
         onKeyEvent: handleKeyEvent,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(28),
-          child: Container(
-            decoration: AppTheme.glass(28),
+        child: LiquidSurface(
+          child: SizedBox(
+            height: 52,
             child: Row(
               children: [
                 const SizedBox(width: 16),
@@ -389,7 +387,7 @@ class _FloatingSearchBarSliver extends StatelessWidget {
                       hintText: AppLocalizations.of(context)!.searchHintExplore,
                       hintStyle: TextStyle(
                         color:
-                            Default_Theme.primaryColor1.withValues(alpha: 0.35),
+                            Default_Theme.primaryColor1.withValues(alpha: 0.72),
                         fontSize: 15,
                       ),
                     ),
@@ -502,7 +500,7 @@ class _AestheticFilterChipsSliver extends StatelessWidget {
                     curve: Curves.easeOut,
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     alignment: Alignment.center,
-                    decoration: AppTheme.glass(24, selected: isSelected),
+                    decoration: AppTheme.panel(24, selected: isSelected),
                     child: Text(
                       displayName,
                       style: Default_Theme.secondoryTextStyleMedium.copyWith(
@@ -667,7 +665,7 @@ class _PluginChip extends StatelessWidget {
             duration: const Duration(milliseconds: 150),
             curve: Curves.easeOut,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5.5),
-            decoration: AppTheme.glass(30, selected: isSelected),
+            decoration: AppTheme.panel(30, selected: isSelected),
             child: AnimatedSize(
               duration: const Duration(milliseconds: 150),
               curve: Curves.easeOutCubic,

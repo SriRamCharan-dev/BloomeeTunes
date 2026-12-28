@@ -1,3 +1,4 @@
+import 'package:Bloomee/core/theme/liquid_surface.dart';
 import 'dart:ui';
 
 import 'package:Bloomee/blocs/add_to_playlist/cubit/add_to_playlist_cubit.dart';
@@ -25,7 +26,9 @@ class MiniPlayerWidget extends StatelessWidget {
     return BlocBuilder<MiniPlayerCubit, MiniPlayerState>(
       builder: (context, state) {
         return AnimatedSwitcher(
-          duration: const Duration(milliseconds: 350),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 350),
           switchInCurve: Curves.easeOutCubic,
           switchOutCurve: Curves.easeInCubic,
           transitionBuilder: (child, animation) {
@@ -66,8 +69,8 @@ class _MiniPlayerCardState extends State<MiniPlayerCard>
   double _snapStartOffset = 0;
   late final AnimationController _snapController;
 
-  static const double _cardHeight = 72;
-  static const double _artworkSize = 52;
+  static const double _cardHeight = 66;
+  static const double _artworkSize = 46;
   static const double _swipeThreshold = 80;
 
   @override
@@ -144,15 +147,24 @@ class _MiniPlayerCardState extends State<MiniPlayerCard>
       child: Transform.translate(
         offset: Offset(_dragOffset, 0),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(27),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+          child: LiquidSurface(
             child: SizedBox(
               height: _cardHeight,
               child: Stack(
                 children: [
-                  _BlurredBackground(imageUrl: thumbUrl),
-                  _GlassOverlay(),
+                  if (!MediaQuery.highContrastOf(context))
+                    Positioned.fill(
+                        child: ValueListenableBuilder<bool>(
+                      valueListenable: LiquidSurface.reduceTransparency,
+                      builder: (_, solid, child) =>
+                          solid ? const SizedBox.shrink() : child!,
+                      child: Opacity(
+                          opacity: .14,
+                          child: RepaintBoundary(
+                              child:
+                                  AmbientArtworkTexture(imageUrl: thumbUrl))),
+                    )),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     child: Row(
@@ -207,64 +219,10 @@ class _MiniPlayerCardState extends State<MiniPlayerCard>
                     ),
                   ),
                   if (!widget.state.isCompleted) const _GlowingProgressBar(),
-                  Positioned(
-                    top: 0,
-                    left: 24,
-                    right: 24,
-                    child: Container(
-                      height: 0.5,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(colors: [
-                          Colors.white.withValues(alpha: 0),
-                          Colors.white.withValues(alpha: 0.15),
-                          Colors.white.withValues(alpha: 0),
-                        ]),
-                      ),
-                    ),
-                  ),
                 ],
               ),
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _BlurredBackground extends StatelessWidget {
-  final String imageUrl;
-  const _BlurredBackground({required this.imageUrl});
-
-  @override
-  Widget build(BuildContext context) {
-    return Positioned.fill(
-      child: RepaintBoundary(
-        child: AmbientArtworkTexture(imageUrl: imageUrl),
-      ),
-    );
-  }
-}
-
-class _GlassOverlay extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    return Positioned.fill(
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              Color(0x99334565),
-              Color(0xC810192F),
-            ],
-          ),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.20),
-            width: 0.5,
-          ),
-          borderRadius: BorderRadius.circular(27),
         ),
       ),
     );

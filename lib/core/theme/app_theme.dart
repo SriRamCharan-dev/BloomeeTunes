@@ -7,7 +7,8 @@ import 'package:flutter/material.dart';
 /// imports are being migrated.
 class AppTheme {
   // ── Text Styles ─────────────────────────────────────────────────────────────
-  static const primaryTextStyle = TextStyle(fontFamily: "Fjalla");
+  static const primaryTextStyle = TextStyle(
+      fontFamily: "Unageo", fontWeight: FontWeight.w800, letterSpacing: -0.6);
   static const secondoryTextStyle = TextStyle(fontFamily: "Gilroy");
   static const secondoryTextStyleMedium =
       TextStyle(fontFamily: "Gilroy", fontWeight: FontWeight.w700);
@@ -18,46 +19,20 @@ class AppTheme {
       TextStyle(fontFamily: "FontAwesome-Solids");
 
   // ── Colors ──────────────────────────────────────────────────────────────────
-  static const themeColor = Color(0xFF090F20);
-  static const primaryColor1 = Color(0xFFDAEAF7);
-  static const primaryColor2 = Color.fromARGB(255, 242, 231, 240);
-  static const accentColor1 = Color(0xFF72D9F6);
+  static const themeColor = Color(0xFF0C0D13);
+  static const primaryColor1 = Color(0xFFF5F5FA);
+  static const primaryColor2 = Color(0xFFECECF5);
+  static const accentColor1 = Color(0xFF79E6DA);
   static const accentColor1light = Color(0xFF18C9ED);
-  static const accentColor2 = Color(0xFF9AB8FF);
+  static const accentColor2 = Color(0xFFB6B1FF);
   static const successColor = Color(0xFF5EFF43);
 
-  static final glassAction = IconButton.styleFrom(
-    backgroundColor: const Color(0x60344560),
-    foregroundColor: Colors.white,
-    side: const BorderSide(color: Color(0x24D0E4FF), width: .8),
-    shape: const CircleBorder(),
-  );
-
-  static BoxDecoration glass(double radius,
-          {bool selected = false, bool opaque = false}) =>
+  // List content stays on quiet, opaque surfaces. Selected controls use
+  // a single tint instead of another layer of backdrop filtering.
+  static BoxDecoration panel(double radius, {bool selected = false}) =>
       BoxDecoration(
-        color: opaque ? const Color(0xFF101A30) : null,
+        color: selected ? const Color(0xFF514E86) : const Color(0xFF1B1C26),
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(
-            color: selected ? const Color(0x50D6EBFF) : const Color(0x22D0E4FF),
-            width: .85),
-        gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: selected
-                ? const [
-                    Color(0xB55A86CA),
-                    Color(0x994163AD),
-                    Color(0xAA59669F)
-                  ]
-                : const [
-                    Color(0xC62B3851),
-                    Color(0xBD152036),
-                    Color(0xCA252E48)
-                  ]),
-        boxShadow: selected
-            ? const [BoxShadow(color: Color(0x385993F8), blurRadius: 12)]
-            : null,
       );
 
   // ── Theme Data ───────────────────────────────────────────────────────────────
@@ -66,7 +41,7 @@ class AppTheme {
       primary: accentColor2,
       secondary: accentColor1,
       surface: themeColor,
-      surfaceContainerHighest: Color(0xFF19233A),
+      surfaceContainerHighest: Color(0xFF22232F),
       onPrimary: themeColor,
       onSecondary: themeColor,
       onSurface: primaryColor1,
@@ -75,11 +50,11 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       scaffoldBackgroundColor: themeColor,
-      dialogBackgroundColor: themeColor,
+      dialogTheme: const DialogThemeData(backgroundColor: themeColor),
       primaryColorDark: accentColor2,
       fontFamily: 'Gilroy',
       primarySwatch: MaterialColor(
-        accentColor2.value,
+        accentColor2.toARGB32(),
         {
           50: accentColor2.withValues(alpha: 0.1),
           100: accentColor2.withValues(alpha: 0.2),
@@ -124,13 +99,13 @@ class AppTheme {
         trackColor: WidgetStateProperty.resolveWith((states) =>
             states.contains(WidgetState.selected)
                 ? const Color(0xFF6366DC)
-                : const Color(0xFF38435B)),
+                : const Color(0xFF41424F)),
       ),
       searchBarTheme: const SearchBarThemeData(
         backgroundColor: WidgetStatePropertyAll(themeColor),
       ),
       popupMenuTheme: const PopupMenuThemeData(
-        color: Color(0xF2222D46),
+        color: Color(0xFA242530),
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.all(Radius.circular(22))),
         textStyle: TextStyle(color: primaryColor1),

@@ -1,3 +1,4 @@
+import 'package:Bloomee/core/theme/liquid_surface.dart';
 import 'dart:developer';
 import 'package:Bloomee/services/recommendations/personal_mix.dart';
 
@@ -243,7 +244,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
 }
 
 // Spacing of the original design.
-const _trackShelfSpacing = EdgeInsets.only(top: 15);
+const _trackShelfSpacing = EdgeInsets.only(top: 20);
 const _sectionSpacing = EdgeInsets.only(top: 20);
 
 class _RecentlyShelf extends StatelessWidget {
@@ -426,64 +427,72 @@ class CustomDiscoverBar extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     return SliverAppBar(
       floating: true,
-      surfaceTintColor: Default_Theme.themeColor,
-      backgroundColor: Default_Theme.themeColor,
-      title: Row(
-        children: [
-          Expanded(
-              child: Text(
-            l10n.exploreDiscover,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Default_Theme.primaryTextStyle.merge(
-              const TextStyle(fontSize: 34, color: Default_Theme.primaryColor1),
-            ),
-          )),
+      toolbarHeight: 72,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      flexibleSpace: const DecoratedBox(
+          decoration: BoxDecoration(
+              gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+            AppTheme.themeColor,
+            Color(0xEC0C0D13),
+            Color(0x000C0D13)
+          ],
+                  stops: [
+            0,
+            0.63,
+            1
+          ]))),
+      title: Row(children: [
+        Expanded(
+            child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(l10n.exploreDiscover,
+                        style: AppTheme.primaryTextStyle.copyWith(
+                            fontSize: 36,
+                            letterSpacing: -1.3,
+                            color: Colors.white))))),
+        const SizedBox(width: 8),
+        LiquidSurface(
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
           const NotificationIcon(),
-          _BarIcon(
-            icon: MingCute.flower_4_fill,
-            size: 23,
-            tooltip: l10n.settingsAbout,
-            page: const About(),
+          IconButton(
+              tooltip: l10n.settingsTitle,
+              icon: const Icon(Icons.settings_outlined, size: 22),
+              onPressed: () => Navigator.push(context,
+                  MaterialPageRoute(builder: (_) => const SettingsView()))),
+          PopupMenuButton<Widget>(
+            icon: const Icon(Icons.more_horiz_rounded),
+            position: PopupMenuPosition.under,
+            onSelected: (page) => Navigator.push(
+                context, MaterialPageRoute(builder: (_) => page)),
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                  value: const TimerView(),
+                  child: Row(children: [
+                    const Icon(MingCute.stopwatch_line),
+                    const SizedBox(width: 12),
+                    Flexible(child: Text(l10n.timerTitle))
+                  ])),
+              PopupMenuItem(
+                  value: const About(),
+                  child: Row(children: [
+                    const Icon(MingCute.flower_4_fill),
+                    const SizedBox(width: 12),
+                    Flexible(child: Text(l10n.settingsAbout))
+                  ])),
+            ],
           ),
-          _BarIcon(
-            icon: MingCute.stopwatch_line,
-            tooltip: l10n.timerTitle,
-            page: const TimerView(),
-          ),
-          _BarIcon(
-            icon: MingCute.settings_3_line,
-            tooltip: l10n.settingsTitle,
-            page: const SettingsView(),
-          ),
-        ],
-      ),
+        ])),
+      ]),
     );
   }
-}
-
-class _BarIcon extends StatelessWidget {
-  final IconData icon;
-  final String tooltip;
-  final Widget page;
-  final double size;
-  const _BarIcon({
-    required this.icon,
-    required this.tooltip,
-    required this.page,
-    this.size = 23,
-  });
-
-  @override
-  Widget build(BuildContext context) => IconButton(
-        style: AppTheme.glassAction,
-        tooltip: tooltip,
-        padding: const EdgeInsets.all(5),
-        constraints: const BoxConstraints(),
-        onPressed: () =>
-            Navigator.push(context, MaterialPageRoute(builder: (_) => page)),
-        icon: Icon(icon, color: Default_Theme.primaryColor1, size: size),
-      );
 }
 
 class NotificationIcon extends StatelessWidget {
@@ -494,10 +503,8 @@ class NotificationIcon extends StatelessWidget {
     return BlocSelector<NotificationCubit, NotificationState, int>(
       selector: (state) => state.unread,
       builder: (context, unread) => IconButton(
-        style: AppTheme.glassAction,
         tooltip: AppLocalizations.of(context)!.notificationsTitle,
-        padding: const EdgeInsets.all(5),
-        constraints: const BoxConstraints(),
+        padding: const EdgeInsets.all(12),
         onPressed: () => Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => const NotificationView()),
@@ -514,14 +521,14 @@ class NotificationIcon extends StatelessWidget {
             ),
           ),
           badgeStyle: const badges.BadgeStyle(
-            badgeColor: Default_Theme.accentColor2,
+            badgeColor: Color(0xFF6556B9),
             padding: EdgeInsets.all(4.5),
           ),
           position: badges.BadgePosition.topEnd(top: -6, end: -6),
           child: const Icon(
             MingCute.notification_line,
             color: Default_Theme.primaryColor1,
-            size: 30,
+            size: 22,
           ),
         ),
       ),

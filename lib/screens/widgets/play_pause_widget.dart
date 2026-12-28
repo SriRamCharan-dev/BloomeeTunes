@@ -35,7 +35,9 @@ class PlayPauseButton extends StatelessWidget {
       child: AnimatedContainer(
         duration: duration,
         curve: Curves.easeOutCubic,
-        decoration: AppTheme.glass(size / 2, selected: isPlaying, opaque: true),
+        decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: isPlaying ? const Color(0xFFCCC8FF) : Colors.white),
         width: size,
         height: size,
         child: Center(
@@ -62,13 +64,13 @@ class PlayPauseButton extends StatelessWidget {
                     FontAwesome.pause_solid,
                     key: const ValueKey('pause'),
                     size: size * 0.5,
-                    color: Default_Theme.primaryColor1,
+                    color: Default_Theme.themeColor,
                   )
                 : Icon(
                     MingCute.play_fill,
                     key: const ValueKey('play'),
                     size: size * 0.5,
-                    color: Default_Theme.primaryColor1,
+                    color: Default_Theme.themeColor,
                   ),
           ),
         ),

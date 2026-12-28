@@ -236,7 +236,7 @@ class _OfflineScreenState extends State<OfflineScreen> {
   Widget _buildSearchField(AppLocalizations l10n) {
     return Container(
       key: const ValueKey('search'),
-      decoration: AppTheme.glass(28),
+      decoration: AppTheme.panel(28),
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: TextField(
         controller: _searchController,

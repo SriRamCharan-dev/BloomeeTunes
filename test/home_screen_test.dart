@@ -164,18 +164,18 @@ void main() {
     expect(find.text('New albums'), findsOneWidget);
   });
 
-  test('metrics follow the original breakpoints', () {
+  test('responsive artwork and tracks leave room for the next card', () {
     const phone = HomeMetrics(width: 390, screenHeight: 800);
     const tablet = HomeMetrics(width: 700, screenHeight: 1000);
     const desktop = HomeMetrics(width: 1300, screenHeight: 900);
     expect(phone.isMobile, isTrue);
     expect(tablet.isTablet, isTrue);
     expect(desktop.isMobile || desktop.isTablet, isFalse);
-    expect(phone.chartFraction, 0.65);
+    expect(phone.chartFraction, 0.90);
     expect(desktop.chartFraction, 0.30);
     expect(desktop.chartHeight, 250);
-    expect(phone.chartHeight, closeTo(288, 0.01));
-    expect(phone.trackColumnWidth, closeTo((390 - 40) * 0.88, 0.01));
-    expect(desktop.trackColumnWidth, closeTo((1300 - 40) * 0.48, 0.01));
+    expect(phone.chartHeight, closeTo(265.2, 0.01));
+    expect(phone.trackColumnWidth, closeTo(355.32, 0.01));
+    expect(desktop.trackColumnWidth, closeTo(618.24, 0.01));
   });
 }

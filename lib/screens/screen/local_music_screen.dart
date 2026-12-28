@@ -441,7 +441,7 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
                     constraints: const BoxConstraints(maxWidth: 260),
                     padding: const EdgeInsets.symmetric(
                         horizontal: 14, vertical: 12),
-                    decoration: AppTheme.glass(24),
+                    decoration: AppTheme.panel(24),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [

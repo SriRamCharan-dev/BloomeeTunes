@@ -201,7 +201,8 @@ class ChartCarouselViewState extends State<ChartCarouselView> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _tickersOn = TickerMode.valuesOf(context).enabled;
+    _tickersOn = TickerMode.valuesOf(context).enabled &&
+        !MediaQuery.disableAnimationsOf(context);
     _sync();
   }
 
@@ -328,7 +329,9 @@ class ChartCarouselViewState extends State<ChartCarouselView> {
                           : controller.initialPage.toDouble();
                       final distance = (page - index).abs().clamp(0.0, 1.0);
                       return Transform.scale(
-                        scale: 1 - distance * 0.2,
+                        scale: MediaQuery.disableAnimationsOf(context)
+                            ? 1
+                            : 1 - distance * 0.08,
                         child: child,
                       );
                     },
@@ -416,16 +419,17 @@ class _ChartCard extends StatelessWidget {
                     ),
                   ),
                   Positioned(
-                    left: 14,
-                    right: 14,
-                    bottom: 14,
+                    left: 20,
+                    right: 20,
+                    bottom: 18,
                     child: Text(
                       chart.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Default_Theme.secondoryTextStyleMedium.copyWith(
                         color: Colors.white,
-                        fontSize: 18,
+                        fontFamily: 'Unageo',
+                        fontSize: 24,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -0.3,
                         height: 1.2,

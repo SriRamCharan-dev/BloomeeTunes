@@ -30,7 +30,7 @@ class SettingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: AppTheme.glass(24),
+      decoration: AppTheme.panel(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min, // Performance Fix
@@ -382,7 +382,7 @@ class SettingQualityChip extends StatelessWidget {
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeInOut,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: AppTheme.glass(30, selected: isSelected),
+          decoration: AppTheme.panel(30, selected: isSelected),
           child: Text(
             label,
             style: Default_Theme.secondoryTextStyleMedium.copyWith(

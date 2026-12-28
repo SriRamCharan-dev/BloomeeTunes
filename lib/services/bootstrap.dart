@@ -1,3 +1,4 @@
+import 'package:Bloomee/core/theme/liquid_surface.dart';
 import 'dart:async';
 import 'dart:developer';
 
@@ -85,6 +86,8 @@ Future<void> bootstrapApp({void Function(String)? onStage}) async {
   // it synchronously in initState() without an async call.
   try {
     final settingsDao = SettingsDAO(DBProvider.db);
+    LiquidSurface.reduceTransparency.value =
+        await settingsDao.getSettingBool(LiquidSurface.preferenceKey) ?? false;
     await OnboardingService.checkAndCacheDone(settingsDao);
     await PluginBootstrapService.checkAndCacheDone(settingsDao);
   } catch (e) {

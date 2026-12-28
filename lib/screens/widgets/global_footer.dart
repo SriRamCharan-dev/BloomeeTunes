@@ -1,3 +1,4 @@
+import 'package:Bloomee/core/theme/liquid_surface.dart';
 import 'package:Bloomee/blocs/player_overlay/player_overlay_cubit.dart';
 import 'package:Bloomee/screens/widgets/player_overlay_wrapper.dart';
 import 'package:Bloomee/screens/widgets/mini_player_widget.dart';
@@ -9,7 +10,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
-import 'dart:ui' show ImageFilter;
 import 'dart:math' as math;
 import 'package:icons_plus/icons_plus.dart';
 
@@ -118,8 +118,8 @@ class GlobalFooter extends StatelessWidget {
                         end: Alignment.bottomCenter,
                         colors: [
                       Colors.transparent,
-                      Color(0x850A1128),
-                      Color(0xDF080E20)
+                      Color(0x350C0D13),
+                      Color(0xB30C0D13)
                     ])),
                 child: SafeArea(
                   child: Column(
@@ -131,7 +131,7 @@ class GlobalFooter extends StatelessWidget {
                         Container(
                           color: Colors.transparent,
                           margin: const EdgeInsets.symmetric(
-                              vertical: 5, horizontal: 10),
+                              vertical: 7, horizontal: 12),
                           child: HorizontalNavBar(
                               navigationShell: navigationShell),
                         ),
@@ -186,36 +186,41 @@ class VerticalNavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
 
-    return NavigationRail(
-      backgroundColor: Default_Theme.themeColor.withValues(alpha: 0.3),
-      destinations: [
-        NavigationRailDestination(
-            icon: const Icon(MingCute.home_4_fill), label: Text(l10n.navHome)),
-        NavigationRailDestination(
-            icon: const Icon(MingCute.book_5_fill),
-            label: Text(l10n.navLibrary)),
-        NavigationRailDestination(
-            icon: const Icon(MingCute.search_2_fill),
-            label: Text(l10n.navSearch)),
-        NavigationRailDestination(
-            icon: const Icon(MingCute.music_2_fill),
-            label: Text(l10n.navLocal)),
-        NavigationRailDestination(
-            icon: const Icon(MingCute.folder_download_fill),
-            label: Text(l10n.navOffline)),
-      ],
-      selectedIndex: navigationShell.currentIndex,
-      minWidth: 70,
-      onDestinationSelected: navigationShell.goBranch,
-      groupAlignment: 0.0,
-      unselectedIconTheme:
-          const IconThemeData(color: Default_Theme.primaryColor2),
-      indicatorColor: const Color(0x604D88EB),
-      selectedIconTheme: const IconThemeData(color: Colors.white),
-      indicatorShape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(15)),
-      ),
-    );
+    return Center(
+        child: LiquidSurface(
+            child: SizedBox(
+                height: 352,
+                child: NavigationRail(
+                  backgroundColor: Colors.transparent,
+                  destinations: [
+                    NavigationRailDestination(
+                        icon: const Icon(MingCute.home_4_fill),
+                        label: Text(l10n.navHome)),
+                    NavigationRailDestination(
+                        icon: const Icon(MingCute.book_5_fill),
+                        label: Text(l10n.navLibrary)),
+                    NavigationRailDestination(
+                        icon: const Icon(MingCute.search_2_fill),
+                        label: Text(l10n.navSearch)),
+                    NavigationRailDestination(
+                        icon: const Icon(MingCute.music_2_fill),
+                        label: Text(l10n.navLocal)),
+                    NavigationRailDestination(
+                        icon: const Icon(MingCute.folder_download_fill),
+                        label: Text(l10n.navOffline)),
+                  ],
+                  selectedIndex: navigationShell.currentIndex,
+                  minWidth: 70,
+                  onDestinationSelected: navigationShell.goBranch,
+                  groupAlignment: 0.0,
+                  unselectedIconTheme:
+                      const IconThemeData(color: Default_Theme.primaryColor2),
+                  indicatorColor: const Color(0x44B6B1FF),
+                  selectedIconTheme: const IconThemeData(color: Colors.white),
+                  indicatorShape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.all(Radius.circular(15)),
+                  ),
+                ))));
   }
 }
 
@@ -271,27 +276,20 @@ class _LiquidDockState extends State<LiquidDock> {
 
   @override
   Widget build(BuildContext context) {
-    final contrast = MediaQuery.highContrastOf(context);
     return Center(
         heightFactor: 1,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 510),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(38),
-            child: BackdropFilter(
-              enabled: !contrast,
-              filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-              child: Container(
-                height: 68,
-                padding: const EdgeInsets.all(4),
-                decoration: AppTheme.glass(38, opaque: contrast),
-                // An accepted drag can report dragEnd on pointer cancellation.
-                child: Listener(
-                  onPointerCancel: (_) => setState(() => _drag = null),
-                  child: LayoutBuilder(builder: _layout),
-                ),
-              ),
-            ),
+          child: LiquidSurface(
+            child: SizedBox(
+                height: 66,
+                child: Padding(
+                  padding: const EdgeInsets.all(5),
+                  child: Listener(
+                    onPointerCancel: (_) => setState(() => _drag = null),
+                    child: LayoutBuilder(builder: _layout),
+                  ),
+                )),
           ),
         ));
   }
@@ -302,6 +300,7 @@ class _LiquidDockState extends State<LiquidDock> {
     final reduce = MediaQuery.disableAnimationsOf(context);
     final last = icons.length - 1;
     final target = _drag ?? widget.selected.toDouble();
+    final contrast = MediaQuery.highContrastOf(context);
     void track(Offset offset) {
       final pos = (offset.dx / width - .5).clamp(0.0, last.toDouble());
       setState(() => _drag = rtl ? last - pos : pos);
@@ -320,7 +319,7 @@ class _LiquidDockState extends State<LiquidDock> {
       child: Stack(fit: StackFit.expand, children: [
         TweenAnimationBuilder<double>(
           tween: Tween(end: target),
-          duration: reduce || _drag != null
+          duration: contrast || reduce || _drag != null
               ? Duration.zero
               : const Duration(milliseconds: 350),
           curve: Curves.easeOutCubic,
@@ -336,7 +335,14 @@ class _LiquidDockState extends State<LiquidDock> {
                       width: width, height: bounds.maxHeight, child: child)),
             );
           },
-          child: DecoratedBox(decoration: AppTheme.glass(32, selected: true)),
+          child: DecoratedBox(
+              decoration: ShapeDecoration(
+                  shape: const StadiumBorder(),
+                  color: contrast
+                      ? Colors.white
+                      : _drag == null
+                          ? const Color(0x32E1DEFF)
+                          : const Color(0x52DFDEFF))),
         ),
         Row(
             children: List.generate(
@@ -347,7 +353,12 @@ class _LiquidDockState extends State<LiquidDock> {
 
   Widget _tab(int i, int highlighted, bool reduce) {
     final active = highlighted == i;
-    final color = active ? Colors.white : const Color(0xFFD3DCEF);
+    final contrast = MediaQuery.highContrastOf(context);
+    final color = contrast
+        ? (active ? Colors.black : Colors.white)
+        : active
+            ? const Color(0xFFE6E3FF)
+            : const Color(0xFFE2E3ED);
     return Expanded(
         child: Semantics(
       selected: widget.selected == i,
@@ -369,7 +380,18 @@ class _LiquidDockState extends State<LiquidDock> {
                         duration: reduce
                             ? Duration.zero
                             : const Duration(milliseconds: 200),
-                        child: Icon(icons[i], size: 23, color: color)),
+                        child: Icon(
+                            active
+                                ? const [
+                                    Icons.home_rounded,
+                                    Icons.library_music_rounded,
+                                    Icons.search_rounded,
+                                    Icons.phone_android_rounded,
+                                    Icons.download_rounded
+                                  ][i]
+                                : icons[i],
+                            size: 22,
+                            color: color)),
                     const SizedBox(height: 3),
                     Flexible(
                         child: Padding(
@@ -380,6 +402,7 @@ class _LiquidDockState extends State<LiquidDock> {
                                     maxLines: 1,
                                     style: TextStyle(
                                         color: color,
+                                        fontFamily: "Unageo",
                                         fontSize: 11.5,
                                         fontWeight: active
                                             ? FontWeight.w700

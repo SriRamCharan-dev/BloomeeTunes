@@ -11,8 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:icons_plus/icons_plus.dart';
 
-/// Songs in columns of rows beside a vertical label (Recently, Last.fm
-/// picks), in the original design. Only visible columns are built, and the
+/// Songs in columns beneath a horizontal heading. Only visible columns are built, and the
 /// playing song is looked up once for the whole shelf.
 class HomeTrackShelf extends StatefulWidget {
   final String label;
@@ -60,70 +59,83 @@ class _HomeTrackShelfState extends State<HomeTrackShelf> {
 
     return Column(
       children: [
-        if (HomeMetrics.showsScrollButtons)
-          Align(
-            alignment: Alignment.centerRight,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  icon: const Icon(MingCute.left_line),
-                  onPressed: () =>
-                      scrollShelf(_controller, -1, step: columnWidth),
-                ),
-                IconButton(
-                  icon: const Icon(MingCute.right_line),
-                  onPressed: () =>
-                      scrollShelf(_controller, 1, step: columnWidth),
-                ),
-              ],
-            ),
-          ),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            HomeCategoryLabel(widget.label, onTap: widget.onLabelTap),
-            Expanded(
-              child: SizedBox(
-                height: HomeTrackShelf.rowHeight * widget.rows + 10,
-                child: StreamBuilder<audio.MediaItem?>(
-                  stream: player.mediaItem,
-                  initialData: player.mediaItem.valueOrNull,
-                  builder: (context, snapshot) {
-                    final playingId = snapshot.data?.id;
-                    return ListView.builder(
-                      controller: _controller,
-                      scrollDirection: Axis.horizontal,
-                      physics: _ColumnSnapPhysics(extent: columnWidth),
-                      itemExtent: columnWidth,
-                      itemCount: columns,
-                      itemBuilder: (context, column) {
-                        final start = column * widget.rows;
-                        final end =
-                            math.min(start + widget.rows, tracks.length);
-                        return Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            for (var i = start; i < end; i++)
-                              SongCardWidget(
-                                key: ValueKey('${tracks[i].id}#$i'),
-                                song: tracks[i],
-                                isCurrentTrack: tracks[i].id == playingId,
-                                onTap: () => _play(context, i),
-                                onOptionsTap: () => showMoreBottomSheet(
-                                    context, tracks[i],
-                                    showSinglePlay: true),
-                              ),
-                          ],
-                        );
-                      },
-                    );
-                  },
-                ),
+        Row(children: [
+          Expanded(
+              child: InkWell(
+                  onTap: widget.onLabelTap,
+                  child: Padding(
+                    padding:
+                        const EdgeInsetsDirectional.only(start: 20, bottom: 8),
+                    child: Row(children: [
+                      Flexible(
+                          child: Text(widget.label,
+                              style: HomeSectionTitle.style,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis)),
+                      if (widget.onLabelTap != null)
+                        const Icon(Icons.chevron_right_rounded,
+                            color: Colors.white54),
+                    ]),
+                  ))),
+          if (HomeMetrics.showsScrollButtons)
+            Align(
+              alignment: Alignment.centerRight,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    icon: const Icon(MingCute.left_line),
+                    onPressed: () =>
+                        scrollShelf(_controller, -1, step: columnWidth),
+                  ),
+                  IconButton(
+                    icon: const Icon(MingCute.right_line),
+                    onPressed: () =>
+                        scrollShelf(_controller, 1, step: columnWidth),
+                  ),
+                ],
               ),
             ),
-          ],
+        ]),
+        SizedBox(
+          height:
+              HomeTrackShelf.rowHeight * math.min(widget.rows, tracks.length) +
+                  6,
+          child: StreamBuilder<audio.MediaItem?>(
+            stream: player.mediaItem,
+            initialData: player.mediaItem.valueOrNull,
+            builder: (context, snapshot) {
+              final playingId = snapshot.data?.id;
+              return ListView.builder(
+                controller: _controller,
+                padding: const EdgeInsetsDirectional.only(start: 6, end: 12),
+                scrollDirection: Axis.horizontal,
+                physics: _ColumnSnapPhysics(extent: columnWidth),
+                itemExtent: columnWidth,
+                itemCount: columns,
+                itemBuilder: (context, column) {
+                  final start = column * widget.rows;
+                  final end = math.min(start + widget.rows, tracks.length);
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var i = start; i < end; i++)
+                        SongCardWidget(
+                          key: ValueKey('${tracks[i].id}#$i'),
+                          song: tracks[i],
+                          isCurrentTrack: tracks[i].id == playingId,
+                          onTap: () => _play(context, i),
+                          onOptionsTap: () => showMoreBottomSheet(
+                              context, tracks[i],
+                              showSinglePlay: true),
+                        ),
+                    ],
+                  );
+                },
+              );
+            },
+          ),
         ),
       ],
     );

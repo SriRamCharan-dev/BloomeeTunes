@@ -258,7 +258,7 @@ class _LibraryScreenViewState extends State<_LibraryScreenView> {
       curve: Curves.easeOutCubic,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Container(
-        decoration: AppTheme.glass(28),
+        decoration: AppTheme.panel(28),
         child: TextField(
           controller: _searchController,
           focusNode: _searchFocusNode,

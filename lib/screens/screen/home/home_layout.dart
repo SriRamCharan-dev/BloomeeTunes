@@ -5,8 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 /// Sizes for the Home page, worked out once per layout from the content
-/// width and the window height. The look follows the original Home design;
-/// only how it is built changed.
+/// width and the window height.
 @immutable
 class HomeMetrics {
   /// Width of the Home content (the window minus any side rail).
@@ -24,28 +23,32 @@ class HomeMetrics {
 
   /// Width of one column of song rows in Recently / Last.fm shelves.
   double get trackColumnWidth =>
-      (width - 40) * (isMobile || isTablet ? 0.88 : 0.48);
+      (width - 12) * (isMobile || isTablet ? 0.94 : 0.48);
 
   /// Chart carousel: share of the width per card, and card height.
-  double get chartFraction => isMobile ? 0.65 : (isTablet ? 0.40 : 0.30);
-  double get chartHeight =>
-      isMobile || isTablet ? (screenHeight * 0.36).clamp(200, 360) : 250;
+  double get chartFraction => isMobile ? 0.90 : (isTablet ? 0.40 : 0.30);
+  double get chartHeight => isMobile
+      ? (width * .68).clamp(184, screenHeight < 500 ? 200 : 296)
+      : isTablet
+          ? (screenHeight * .32).clamp(200, 320)
+          : 250;
 
   /// Mouse-driven desktops get buttons to scroll shelves.
   static bool get showsScrollButtons =>
       !kIsWeb && (Platform.isWindows || Platform.isLinux);
 }
 
-/// Section title in the original style: pink, bold, left aligned.
+/// Shared shelf heading.
 class HomeSectionTitle extends StatelessWidget {
   final String title;
   const HomeSectionTitle(this.title, {super.key});
 
   static const style = TextStyle(
-    fontFamily: 'Gilroy',
-    fontSize: 20,
-    fontWeight: FontWeight.bold,
-    color: Default_Theme.accentColor2,
+    fontFamily: 'Unageo',
+    fontSize: 23,
+    fontWeight: FontWeight.w800,
+    letterSpacing: -.55,
+    color: Colors.white,
   );
 
   @override
