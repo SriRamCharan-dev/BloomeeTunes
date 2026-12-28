@@ -14,9 +14,13 @@ class BackupSettingsPolicy {
     SettingKeys.autoGetCountry,
     SettingKeys.autoSaveLyrics,
     SettingKeys.localMusicConfirmDelete,
+    SettingKeys.autoDownloadLiked,
+    SettingKeys.autoDownloadWifiOnly,
   };
   static const stringKeys = {
     SettingKeys.strmQuality,
+    SettingKeys.replayGainMode,
+    SettingKeys.androidAudioOutput,
     SettingKeys.crossfadeDuration,
     SettingKeys.eqBandGains,
     SettingKeys.eqPreset,
@@ -42,6 +46,17 @@ class BackupSettingsPolicy {
         return RegExp(r'^[A-Za-z]{2}$').hasMatch(value);
       case SettingKeys.eqSource:
         return ['builtin', 'device'].contains(value);
+      case SettingKeys.replayGainMode:
+        return [
+          ReplayGainValues.off,
+          ReplayGainValues.track,
+          ReplayGainValues.album,
+        ].contains(value);
+      case SettingKeys.androidAudioOutput:
+        return [
+          AndroidAudioOutputValues.audioTrack,
+          AndroidAudioOutputValues.openSles,
+        ].contains(value);
       case SettingKeys.crossfadeDuration:
         final number = int.tryParse(value);
         return number != null && number >= 0 && number <= 12;

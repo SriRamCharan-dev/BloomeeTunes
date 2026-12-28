@@ -23,6 +23,8 @@ class ResolvedMediaSource {
   final bool isOffline;
   final bool atmos;
   final BigInt? expiresAt;
+  final int? sourceBits;
+  final int? sourceRate;
 
   // Plugins report Unix seconds. Never activate an expired standby source.
   bool get safeToPreload =>
@@ -37,6 +39,8 @@ class ResolvedMediaSource {
     this.atmos = false,
     this.expiresAt,
     this.headers,
+    this.sourceBits,
+    this.sourceRate,
   });
 }
 
@@ -205,6 +209,10 @@ class MediaResolverService {
           );
         }
 
+        final resolution = selectedStream == null
+            ? (0, 0)
+            : StreamQualitySelector.parseResolution(selectedStream);
+
         return ResolvedMediaSource(
           uri: uri,
           isOffline: false,
@@ -214,6 +222,8 @@ class MediaResolverService {
           headers: selectedStream == null
               ? null
               : streamHeadersToMap(selectedStream.headers),
+          sourceBits: resolution.$1 > 0 ? resolution.$1 : null,
+          sourceRate: resolution.$2 > 0 ? resolution.$2 : null,
         );
       },
       trackDetails: (_) =>

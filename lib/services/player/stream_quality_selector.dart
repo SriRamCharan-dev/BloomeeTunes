@@ -111,11 +111,23 @@ class StreamQualitySelector {
       Quality.medium,
       Quality.low,
     ],
+    AudioStreamQualityPreference.lossless: [
+      Quality.lossless,
+      Quality.high,
+      Quality.medium,
+      Quality.low,
+    ],
+    AudioStreamQualityPreference.hiRes: [
+      Quality.lossless,
+      Quality.high,
+      Quality.medium,
+      Quality.low,
+    ],
   };
 
   // Optional plugin format parameters, e.g. flac;bits=24;rate=96000.
   // Do not infer resolution or Dolby metadata from bitrate or file names.
-  static (int, int) _resolution(StreamSource source) {
+  static (int bits, int rate) parseResolution(StreamSource source) {
     int field(String name) {
       final match = RegExp('(?:^|;)\\s*$name\\s*=\\s*([0-9]+)\\s*(?:;|\$)',
               caseSensitive: false)
@@ -154,20 +166,68 @@ class StreamQualitySelector {
         preferSurround && surround.isNotEmpty ? surround : usable;
     if (preference == AudioStreamQualityPreference.hiRes ||
         preference == AudioStreamQualityPreference.lossless) {
-      StreamSource? best;
-      var bestRate = 0;
-      for (final source in candidates) {
-        if (source.quality != Quality.lossless) continue;
-        final (bits, rate) = _resolution(source);
-        final hiRes = bits >= 24 && rate > 48000;
+      final lossless =
+          candidates.where((s) => s.quality == Quality.lossless).toList();
+      if (lossless.isNotEmpty) {
         if (preference == AudioStreamQualityPreference.lossless) {
-          if (!hiRes) return source;
-        } else if (hiRes && rate > bestRate) {
-          best = source;
-          bestRate = rate;
+          // Prefer standard/untagged Quality.lossless first (even when plugins
+          // omit ;bits=...;rate=...). If only Hi-Res streams exist, do not skip
+          // them — pick the lowest-rate Hi-Res option to stay lossless.
+          StreamSource? bestStandard;
+          var bestStandardRate = -1;
+          var bestStandardBits = -1;
+          StreamSource? bestHiRes;
+          var bestHiResRate = 0x7fffffff;
+          var bestHiResBits = 0x7fffffff;
+          for (final source in lossless) {
+            final (bits, rate) = parseResolution(source);
+            final hiRes = bits >= 24 && rate > 48000;
+            if (!hiRes) {
+              if (bestStandard == null ||
+                  rate > bestStandardRate ||
+                  (rate == bestStandardRate && bits > bestStandardBits)) {
+                bestStandard = source;
+                bestStandardRate = rate;
+                bestStandardBits = bits;
+              }
+            } else if (rate < bestHiResRate ||
+                (rate == bestHiResRate && bits < bestHiResBits)) {
+              bestHiRes = source;
+              bestHiResRate = rate;
+              bestHiResBits = bits;
+            }
+          }
+          return bestStandard ?? bestHiRes ?? lossless.first;
         }
+
+        // Hi-Res: prefer explicit >=24-bit and >48 kHz (highest rate, then
+        // bits). Otherwise keep any Quality.lossless (highest known rate/bits,
+        // or the first untagged lossless stream) before dropping to lossy.
+        StreamSource? bestHiRes;
+        var bestHiResRate = 0;
+        var bestHiResBits = 0;
+        StreamSource? bestFallbackLossless;
+        var bestFallbackRate = -1;
+        var bestFallbackBits = -1;
+        for (final source in lossless) {
+          final (bits, rate) = parseResolution(source);
+          final hiRes = bits >= 24 && rate > 48000;
+          if (hiRes) {
+            if (rate > bestHiResRate ||
+                (rate == bestHiResRate && bits > bestHiResBits)) {
+              bestHiRes = source;
+              bestHiResRate = rate;
+              bestHiResBits = bits;
+            }
+          } else if (rate > bestFallbackRate ||
+              (rate == bestFallbackRate && bits > bestFallbackBits)) {
+            bestFallbackLossless = source;
+            bestFallbackRate = rate;
+            bestFallbackBits = bits;
+          }
+        }
+        return bestHiRes ?? bestFallbackLossless ?? lossless.first;
       }
-      if (best != null) return best;
     }
     final order = _fallbackOrder[preference] ??
         _fallbackOrder[AudioStreamQualityPreference.high]!;

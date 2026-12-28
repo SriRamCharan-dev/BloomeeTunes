@@ -2,6 +2,7 @@ import 'package:Bloomee/core/adapters/track_adapter.dart';
 import 'package:Bloomee/core/models/exported.dart' hide MediaItem;
 import 'package:Bloomee/services/bloomee_player.dart';
 import 'package:Bloomee/services/player/player_engine.dart';
+import 'package:Bloomee/services/player/source_audio_info.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:rxdart/rxdart.dart';
 
@@ -31,6 +32,16 @@ class TestPlayerEngine implements PlayerEngine {
   Future<void> setVolume(double volume) async {}
   @override
   Stream<double> get volumeStream => Stream.value(0.7);
+  @override
+  SourceAudioInfo? get sourceInfo => null;
+  @override
+  Stream<SourceAudioInfo?> get sourceInfoStream => Stream.value(null);
+  @override
+  double get eqPreampDb => 0.0;
+  @override
+  Stream<double> get eqPreampDbStream => Stream.value(0.0);
+  @override
+  bool get usesFilterLimiter => false;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

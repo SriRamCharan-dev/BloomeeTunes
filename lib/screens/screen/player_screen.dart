@@ -24,6 +24,7 @@ import 'package:Bloomee/screens/widgets/play_pause_widget.dart';
 import 'package:Bloomee/screens/widgets/player_progress_bar.dart';
 import 'package:Bloomee/screens/widgets/player_view_activity.dart';
 import 'package:Bloomee/screens/widgets/snackbar.dart';
+import 'package:Bloomee/screens/widgets/source_quality_badge.dart';
 import 'package:Bloomee/screens/widgets/swipe_artwork.dart';
 import 'package:Bloomee/screens/widgets/up_next_panel.dart';
 import 'package:Bloomee/screens/widgets/volume_slider.dart';
@@ -765,6 +766,10 @@ class _MobileControlsBodyState extends State<_MobileControlsBody> {
                                     color: AppTheme.primaryColor2,
                                   ),
                                 ),
+                                const SourceQualityBadge(
+                                  padding: EdgeInsets.only(top: 6),
+                                  compact: true,
+                                ),
                               ],
                             ),
                           );
@@ -1034,6 +1039,10 @@ class _SongInfoRow extends StatelessWidget {
                       fontWeight: FontWeight.w500,
                       color: Default_Theme.primaryColor2,
                     )),
+                  ),
+                  const SourceQualityBadge(
+                    padding: EdgeInsets.only(top: 6),
+                    compact: true,
                   ),
                 ],
               );

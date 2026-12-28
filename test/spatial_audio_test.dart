@@ -1,9 +1,13 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:Bloomee/core/constants/setting_keys.dart';
+import 'package:Bloomee/core/models/backup/backup_settings_policy.dart';
 import 'package:Bloomee/core/models/exported.dart';
+import 'package:Bloomee/services/player/eq_dynamics.dart';
 import 'package:Bloomee/services/player/player_engine.dart';
 import 'package:Bloomee/services/player/buds_pro_3.dart';
+import 'package:Bloomee/services/player/source_audio_info.dart';
 import 'package:media_kit/media_kit.dart' show MediaKit, NativePlayer, Player;
 import 'package:Bloomee/services/player/spatial_audio.dart';
 import 'package:Bloomee/services/player/stream_quality_selector.dart';
@@ -172,6 +176,72 @@ void main() {
             preference: AudioStreamQualityPreference.high),
         cd);
   });
+  test('smart lossless and hi-res selection handles untagged and hi-res fallback',
+      () {
+    const hd192 = StreamSource(
+      url: 'https://example.org/hd192',
+      format: 'flac;bits=24;rate=192000',
+      quality: Quality.lossless,
+    );
+    const cd16 = StreamSource(
+      url: 'https://example.org/cd16',
+      format: 'flac;bits=16;rate=44100',
+      quality: Quality.lossless,
+    );
+    const bitsOnly = StreamSource(
+      url: 'https://example.org/bits-only',
+      format: 'flac;bits=24',
+      quality: Quality.lossless,
+    );
+    const rateOnly = StreamSource(
+      url: 'https://example.org/rate-only',
+      format: 'flac;rate=96000',
+      quality: Quality.lossless,
+    );
+    // Lossless accepts untagged Quality.lossless over high lossy.
+    expect(
+      StreamQualitySelector.selectPlaybackStream([high, cd],
+          preference: AudioStreamQualityPreference.lossless),
+      cd,
+    );
+    // Lossless prefers explicit CD rate over untagged when both exist.
+    expect(
+      StreamQualitySelector.selectPlaybackStream([cd, cd16, hd],
+          preference: AudioStreamQualityPreference.lossless),
+      cd16,
+    );
+    // Lossless does not skip Hi-Res when only Hi-Res + lossy exist; picks
+    // the lowest-rate Hi-Res option to stay lossless cleanly.
+    expect(
+      StreamQualitySelector.selectPlaybackStream([hd192, hd, high],
+          preference: AudioStreamQualityPreference.lossless),
+      hd,
+    );
+    // Hi-Res prefers highest explicit >=24-bit and >48 kHz.
+    expect(
+      StreamQualitySelector.selectPlaybackStream([cd, hd, hd192],
+          preference: AudioStreamQualityPreference.hiRes),
+      hd192,
+    );
+    // Hi-Res falls back to untagged or partial-metadata lossless over lossy.
+    expect(
+      StreamQualitySelector.selectPlaybackStream([high, cd],
+          preference: AudioStreamQualityPreference.hiRes),
+      cd,
+    );
+    expect(
+      StreamQualitySelector.selectPlaybackStream([high, bitsOnly],
+          preference: AudioStreamQualityPreference.hiRes),
+      bitsOnly,
+    );
+    expect(
+      StreamQualitySelector.selectPlaybackStream([high, rateOnly],
+          preference: AudioStreamQualityPreference.hiRes),
+      rateOnly,
+    );
+    expect(StreamQualitySelector.parseResolution(hd), (24, 96000));
+    expect(StreamQualitySelector.parseResolution(cd), (0, 0));
+  });
   test('only explicitly signalled formats take route priority', () {
     const plain = StreamSource(
         url: 'https://example.org/atmos',
@@ -201,6 +271,153 @@ void main() {
     }
     expect(SpatialMode.headphones.filter(0), SpatialMode.headphones.filter(70));
     expect(SpatialMode.headphones.filter(88), contains('adelay=18S'));
+    expect(SpatialMode.headphones.filter(88), isNot(contains('aresample')));
+    expect(SpatialMode.headphones.filter(88, sampleRate: 44100),
+        contains('adelay=17S'));
+    expect(SpatialMode.headphones.filter(88, sampleRate: 44100),
+        isNot(contains('aresample')));
+    expect(SpatialMode.headphones.filter(88, sampleRate: 96000),
+        contains('adelay=37S'));
+    expect(SpatialMode.headphones.filter(88, sampleRate: 96000),
+        isNot(contains('aresample')));
+    expect(SpatialMode.headphones.filter(88, sampleRate: 0),
+        contains('adelay=18S'));
+    expect(SpatialMode.headphones.filter(88, sampleRate: -44100),
+        contains('adelay=18S'));
     expect(SpatialMode.surround.filter(88), contains('[room]'));
+    expect(SpatialMode.surround.filter(88, sampleRate: 96000),
+        isNot(contains('aresample')));
+  });
+  test('EQ auto-preamp and soft limiter prevent clipping without cutting flat curves',
+      () {
+    expect(computeAutoPreampDb(List.filled(10, 0.0)), 0.0);
+    for (final profile in BudsPro3.values) {
+      expect(computeAutoPreampDb(profile.gains), 0.0);
+      final chainNoLimiter = buildEqualizerFilterChain(
+        gains: profile.gains,
+        includeFilterLimiter: false,
+      );
+      expect(chainNoLimiter, contains('equalizer='));
+      expect(chainNoLimiter, isNot(contains('alimiter')));
+      expect(chainNoLimiter, isNot(contains('volume=')));
+    }
+    expect(
+      buildEqualizerFilterChain(
+        gains: List.filled(10, 0.0),
+        includeFilterLimiter: true,
+      ),
+      isEmpty,
+    );
+
+    final singleBoost = [0.0, 0.0, 0.0, 0.0, 0.0, 6.0, 0.0, 0.0, 0.0, 0.0];
+    final singlePreamp = computeAutoPreampDb(singleBoost);
+    expect(singlePreamp, closeTo(-6.0, 0.1));
+    expect(preampVolumeMultiplier(-6.0), closeTo(0.7943, 0.001));
+    expect(preampVolumeMultiplier(0.0), 1.0);
+
+    final bassBoost = [6.0, 5.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    final bassPreamp = computeAutoPreampDb(bassBoost);
+    expect(bassPreamp, lessThan(-6.0));
+    final desktopChain = buildEqualizerFilterChain(
+      gains: bassBoost,
+      includeFilterLimiter: true,
+    );
+    expect(desktopChain, contains('volume='));
+    expect(
+      desktopChain,
+      contains('alimiter=limit=0.95:attack=5:release=50:level=disabled'),
+    );
+    final androidChain = buildEqualizerFilterChain(
+      gains: bassBoost,
+      includeFilterLimiter: false,
+    );
+    expect(androidChain, isNot(contains('volume=')));
+    expect(androidChain, isNot(contains('alimiter')));
+  });
+  test('SourceAudioInfo formats lossy, lossless, and hi-res streams honestly',
+      () {
+    expect(SourceAudioInfo.parse(), isNull);
+    expect(
+      SourceAudioInfo.parse(codec: '', bitrate: '0', sampleRate: ''),
+      isNull,
+    );
+
+    final opus = SourceAudioInfo.parse(
+      codec: 'opus',
+      bitrate: '128000.0',
+      sampleRate: '48000',
+      format: 'floatp',
+      channels: 'stereo',
+      audioOutput: 'audiotrack',
+    )!;
+    expect(opus.isLossless, isFalse);
+    expect(opus.bitDepth, isNull);
+    expect(opus.compactBadge, '128 kbps Opus');
+    expect(opus.detailSummary, contains('Output backend: audiotrack'));
+
+    final aac = SourceAudioInfo.parse(
+      codec: 'aac',
+      bitrate: '320000',
+      sampleRate: '44100',
+      format: 'fltp',
+    )!;
+    expect(aac.compactBadge, '320 kbps AAC');
+    expect(aac.sampleRateLabel, '44.1 kHz');
+
+    final flacCd = SourceAudioInfo.parse(
+      codec: 'flac',
+      bitrate: '850000',
+      sampleRate: '44100',
+      format: 's16p',
+    )!;
+    expect(flacCd.isLossless, isTrue);
+    expect(flacCd.isHiRes, isFalse);
+    expect(flacCd.compactBadge, '16-bit/44.1 kHz FLAC');
+
+    final flacHiResHint = SourceAudioInfo.parse(
+      codec: 'flac',
+      bitrate: '3100000',
+      sampleRate: '96000',
+      format: 's32p',
+      explicitBits: 24,
+    )!;
+    expect(flacHiResHint.isHiRes, isTrue);
+    expect(flacHiResHint.compactBadge, '24-bit/96 kHz FLAC');
+
+    // Without explicit bits metadata, FFmpeg's s32p output for FLAC is ambiguous.
+    final flacUnknownDepth = SourceAudioInfo.parse(
+      codec: 'flac',
+      sampleRate: '96000',
+      format: 's32p',
+    )!;
+    expect(flacUnknownDepth.bitDepth, isNull);
+    expect(flacUnknownDepth.compactBadge, 'FLAC · 96 kHz');
+  });
+  test('ReplayGain, Android AO, and auto-download settings validate cleanly',
+      () {
+    expect(ReplayGainMode.fromStored('track'), ReplayGainMode.track);
+    expect(ReplayGainMode.fromStored('album'), ReplayGainMode.album);
+    expect(ReplayGainMode.fromStored('invalid'), ReplayGainMode.off);
+    expect(AndroidAudioOutput.fromStored('audiotrack'),
+        AndroidAudioOutput.audioTrack);
+    expect(AndroidAudioOutput.fromStored('opensles'),
+        AndroidAudioOutput.openSles);
+    expect(AndroidAudioOutput.fromStored('unknown'),
+        AndroidAudioOutput.audioTrack);
+    expect(BackupSettingsPolicy.valid(SettingKeys.replayGainMode, 'track'),
+        isTrue);
+    expect(BackupSettingsPolicy.valid(SettingKeys.replayGainMode, 'loud'),
+        isFalse);
+    expect(
+        BackupSettingsPolicy.valid(
+            SettingKeys.androidAudioOutput, 'audiotrack'),
+        isTrue);
+    expect(
+        BackupSettingsPolicy.valid(SettingKeys.androidAudioOutput, 'aaudio'),
+        isFalse);
+    expect(BackupSettingsPolicy.valid(SettingKeys.autoDownloadLiked, true),
+        isTrue);
+    expect(BackupSettingsPolicy.valid(SettingKeys.autoDownloadWifiOnly, false),
+        isTrue);
   });
 }

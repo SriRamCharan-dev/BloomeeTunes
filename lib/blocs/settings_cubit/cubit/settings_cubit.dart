@@ -173,6 +173,28 @@ class SettingsCubit extends Cubit<SettingsState> {
             defaultValue: ''),
         SettingKeys.suggestionPluginId,
       ),
+      // [26] replayGainMode
+      _readSetting(
+        () => _settingsRepo.getSettingStr(SettingKeys.replayGainMode,
+            defaultValue: ReplayGainValues.off),
+        SettingKeys.replayGainMode,
+      ),
+      // [27] androidAudioOutput
+      _readSetting(
+        () => _settingsRepo.getSettingStr(SettingKeys.androidAudioOutput,
+            defaultValue: AndroidAudioOutputValues.audioTrack),
+        SettingKeys.androidAudioOutput,
+      ),
+      // [28] autoDownloadLiked
+      _readSetting(
+        () => _settingsRepo.getSettingBool(SettingKeys.autoDownloadLiked),
+        SettingKeys.autoDownloadLiked,
+      ),
+      // [29] autoDownloadWifiOnly
+      _readSetting(
+        () => _settingsRepo.getSettingBool(SettingKeys.autoDownloadWifiOnly),
+        SettingKeys.autoDownloadWifiOnly,
+      ),
     ]);
 
     // Normalize stream quality labels.
@@ -252,6 +274,21 @@ class SettingsCubit extends Cubit<SettingsState> {
         ? EqSourceValues.device
         : EqSourceValues.builtin;
 
+    final rawReplayGain = (results[26] as String?)?.trim().toLowerCase();
+    final replayGainMode = const [
+      ReplayGainValues.off,
+      ReplayGainValues.track,
+      ReplayGainValues.album,
+    ].contains(rawReplayGain)
+        ? rawReplayGain!
+        : ReplayGainValues.off;
+
+    final rawAndroidAo = (results[27] as String?)?.trim().toLowerCase();
+    final androidAudioOutput =
+        rawAndroidAo == AndroidAudioOutputValues.openSles
+            ? AndroidAudioOutputValues.openSles
+            : AndroidAudioOutputValues.audioTrack;
+
     // Guard: cubit may be closed if the user killed the app during startup.
     if (isClosed) return;
 
@@ -263,6 +300,10 @@ class SettingsCubit extends Cubit<SettingsState> {
       downPath: results[2] as String,
       downQuality: normalizedDownQ,
       strmQuality: normalizedStrmQ,
+      replayGainMode: replayGainMode,
+      androidAudioOutput: androidAudioOutput,
+      autoDownloadLiked: (results[28] as bool?) ?? false,
+      autoDownloadWifiOnly: (results[29] as bool?) ?? true,
       autoBackup: (results[10] as bool?) ?? false,
       historyClearTime: (results[5] as String?) ?? '30',
       autoGetCountry: (results[11] as bool?) ?? true,
@@ -400,6 +441,40 @@ class SettingsCubit extends Cubit<SettingsState> {
         fallback: AudioStreamQualityPreference.high.label);
     await _settingsRepo.putSettingStr(SettingKeys.strmQuality, n);
     emit(state.copyWith(strmQuality: n));
+  }
+
+  Future<void> setReplayGainMode(String v) async {
+    final normalized = const [
+      ReplayGainValues.off,
+      ReplayGainValues.track,
+      ReplayGainValues.album,
+    ].contains(v.trim().toLowerCase())
+        ? v.trim().toLowerCase()
+        : ReplayGainValues.off;
+    await _settingsRepo.putSettingStr(SettingKeys.replayGainMode, normalized);
+    emit(state.copyWith(replayGainMode: normalized));
+  }
+
+  Future<void> setAndroidAudioOutput(String v) async {
+    final normalized =
+        v.trim().toLowerCase() == AndroidAudioOutputValues.openSles
+            ? AndroidAudioOutputValues.openSles
+            : AndroidAudioOutputValues.audioTrack;
+    await _settingsRepo.putSettingStr(
+      SettingKeys.androidAudioOutput,
+      normalized,
+    );
+    emit(state.copyWith(androidAudioOutput: normalized));
+  }
+
+  Future<void> setAutoDownloadLiked(bool v) async {
+    await _settingsRepo.putSettingBool(SettingKeys.autoDownloadLiked, v);
+    emit(state.copyWith(autoDownloadLiked: v));
+  }
+
+  Future<void> setAutoDownloadWifiOnly(bool v) async {
+    await _settingsRepo.putSettingBool(SettingKeys.autoDownloadWifiOnly, v);
+    emit(state.copyWith(autoDownloadWifiOnly: v));
   }
 
   Future<void> setAutoBackup(bool v) async {

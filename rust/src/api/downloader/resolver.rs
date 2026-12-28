@@ -34,22 +34,118 @@ pub fn is_stream_usable(stream: &StreamSource) -> bool {
     true
 }
 
+fn parse_format_field(format: &str, name: &str) -> u32 {
+    for part in format.split(';') {
+        let mut iter = part.splitn(2, '=');
+        let key = iter.next().map(str::trim).unwrap_or("");
+        if key.eq_ignore_ascii_case(name) {
+            if let Some(val) = iter.next() {
+                if let Ok(parsed) = val.trim().parse::<u32>() {
+                    return parsed;
+                }
+            }
+        }
+    }
+    0
+}
+
+fn parse_resolution(stream: &StreamSource) -> (u32, u32) {
+    (
+        parse_format_field(&stream.format, "bits"),
+        parse_format_field(&stream.format, "rate"),
+    )
+}
+
 /// Pick the best stream from `streams` given a quality preference string.
 /// Falls back to progressively wider selections before giving up.
 pub fn select_best_stream(streams: &[StreamSource], preference: &str) -> Option<StreamSource> {
-    let priority: &[Quality] = match normalize_quality(preference) {
+    let normalized = normalize_quality(preference);
+    let usable: Vec<&StreamSource> = streams.iter().filter(|s| is_stream_usable(s)).collect();
+    if usable.is_empty() {
+        return None;
+    }
+
+    if normalized == "Lossless" || normalized == "Hi-Res" {
+        let lossless: Vec<&StreamSource> = usable
+            .iter()
+            .copied()
+            .filter(|s| s.quality == Quality::Lossless)
+            .collect();
+        if !lossless.is_empty() {
+            if normalized == "Lossless" {
+                let mut best_standard: Option<(&StreamSource, i64, i64)> = None;
+                let mut best_hi_res: Option<(&StreamSource, u32, u32)> = None;
+                for s in &lossless {
+                    let (bits, rate) = parse_resolution(s);
+                    let hi_res = bits >= 24 && rate > 48_000;
+                    if !hi_res {
+                        let r = rate as i64;
+                        let b = bits as i64;
+                        if best_standard.map_or(true, |(_, br, bb)| {
+                            r > br || (r == br && b > bb)
+                        }) {
+                            best_standard = Some((*s, r, b));
+                        }
+                    } else if best_hi_res.map_or(true, |(_, br, bb)| {
+                        rate < br || (rate == br && bits < bb)
+                    }) {
+                        best_hi_res = Some((*s, rate, bits));
+                    }
+                }
+                if let Some((s, _, _)) = best_standard {
+                    return Some(s.clone());
+                }
+                if let Some((s, _, _)) = best_hi_res {
+                    return Some(s.clone());
+                }
+            } else {
+                let mut best_hi_res: Option<(&StreamSource, u32, u32)> = None;
+                let mut best_fallback: Option<(&StreamSource, i64, i64)> = None;
+                for s in &lossless {
+                    let (bits, rate) = parse_resolution(s);
+                    let hi_res = bits >= 24 && rate > 48_000;
+                    if hi_res {
+                        if best_hi_res.map_or(true, |(_, br, bb)| {
+                            rate > br || (rate == br && bits > bb)
+                        }) {
+                            best_hi_res = Some((*s, rate, bits));
+                        }
+                    } else {
+                        let r = rate as i64;
+                        let b = bits as i64;
+                        if best_fallback.map_or(true, |(_, br, bb)| {
+                            r > br || (r == br && b > bb)
+                        }) {
+                            best_fallback = Some((*s, r, b));
+                        }
+                    }
+                }
+                if let Some((s, _, _)) = best_hi_res {
+                    return Some(s.clone());
+                }
+                if let Some((s, _, _)) = best_fallback {
+                    return Some(s.clone());
+                }
+            }
+            return Some(lossless[0].clone());
+        }
+    }
+
+    let priority: &[Quality] = match normalized {
         "Low" => &[Quality::Low, Quality::Medium, Quality::High, Quality::Lossless],
-        "High" => &[Quality::Lossless, Quality::High, Quality::Medium, Quality::Low],
+        "High" | "Lossless" | "Hi-Res" => {
+            &[Quality::Lossless, Quality::High, Quality::Medium, Quality::Low]
+        }
         _ => &[Quality::Medium, Quality::High, Quality::Low, Quality::Lossless],
     };
 
     for &quality in priority {
-        if let Some(s) = streams.iter().find(|s| s.quality == quality && is_stream_usable(s)) {
-            return Some(s.clone());
+        if let Some(s) = usable.iter().find(|s| s.quality == quality) {
+            return Some((*s).clone());
         }
     }
     // Last resort: any usable stream regardless of quality.
-    streams.iter().find(|s| is_stream_usable(s)).cloned()
+    Some(usable[0].clone())
 }
 
 /// Resolve the best stream for `task_id`, using the cached stream when still
@@ -148,5 +244,98 @@ pub async fn resolve_stream(
     }
 
     Ok(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn src(url: &str, quality: Quality, format: &str) -> StreamSource {
+        StreamSource {
+            url: url.to_string(),
+            quality,
+            format: format.to_string(),
+            headers: None,
+            expires_at: None,
+        }
+    }
+
+    #[test]
+    fn normalize_quality_preserves_lossless_and_hires() {
+        assert_eq!(normalize_quality("Lossless"), "Lossless");
+        assert_eq!(normalize_quality("hi-res"), "Hi-Res");
+        assert_eq!(normalize_quality("320 kbps"), "High");
+        assert_eq!(normalize_quality("Low"), "Low");
+        assert_eq!(normalize_quality("unknown"), "Medium");
+    }
+
+    #[test]
+    fn select_best_stream_handles_lossless_and_hires() {
+        let high = src("https://example.org/high", Quality::High, "aac");
+        let cd = src("https://example.org/cd", Quality::Lossless, "flac");
+        let hd96 = src(
+            "https://example.org/hd96",
+            Quality::Lossless,
+            "flac;bits=24;rate=96000",
+        );
+        let hd192 = src(
+            "https://example.org/hd192",
+            Quality::Lossless,
+            "flac;bits=24;rate=192000",
+        );
+
+        assert_eq!(
+            select_best_stream(&[hd96.clone(), cd.clone(), high.clone()], "Lossless")
+                .unwrap()
+                .url,
+            cd.url
+        );
+        assert_eq!(
+            select_best_stream(&[hd192.clone(), hd96.clone(), high.clone()], "Lossless")
+                .unwrap()
+                .url,
+            hd96.url
+        );
+        assert_eq!(
+            select_best_stream(&[cd.clone(), hd96.clone(), hd192.clone()], "Hi-Res")
+                .unwrap()
+                .url,
+            hd192.url
+        );
+        assert_eq!(
+            select_best_stream(&[cd.clone(), high.clone()], "Hi-Res")
+                .unwrap()
+                .url,
+            cd.url
+        );
+
+        let cd24 = src(
+            "https://example.org/cd24",
+            Quality::Lossless,
+            "flac;bits=24;rate=44100",
+        );
+        let cd16 = src(
+            "https://example.org/cd16",
+            Quality::Lossless,
+            "flac;bits=16;rate=44100",
+        );
+        let hd96_32 = src(
+            "https://example.org/hd96-32",
+            Quality::Lossless,
+            "flac;bits=32;rate=96000",
+        );
+        assert_eq!(
+            select_best_stream(&[cd16, cd24.clone()], "Lossless")
+                .unwrap()
+                .url,
+            cd24.url
+        );
+        assert_eq!(
+            select_best_stream(&[hd96_32, hd96.clone()], "Lossless")
+                .unwrap()
+                .url,
+            hd96.url
+        );
+    }
 }
 

@@ -1,14 +1,12 @@
 import 'dart:io' as io;
 import 'dart:async';
+import 'package:Bloomee/blocs/library/cubit/library_items_cubit.dart';
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/blocs/player_overlay/player_overlay_cubit.dart';
 import 'package:Bloomee/screens/screen/home_views/timer_view.dart';
 import 'package:Bloomee/core/constants/sentinel_values.dart';
 import 'package:Bloomee/screens/widgets/snackbar.dart';
 import 'package:Bloomee/services/bloomee_player.dart';
-import 'package:Bloomee/services/db/dao/playlist_dao.dart';
-import 'package:Bloomee/services/db/dao/track_dao.dart';
-import 'package:Bloomee/services/db/db_provider.dart';
 import 'package:Bloomee/services/shortcut_indicator_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -299,10 +297,10 @@ class _KeyboardShortcutsHandlerState extends State<KeyboardShortcutsHandler> {
     final currentMedia = player.currentMedia;
     if (isTrackNull(currentMedia)) return;
 
-    final playlistDao = PlaylistDAO(DBProvider.db, TrackDAO(DBProvider.db));
-    final isCurrentlyLiked = await playlistDao.isTrackLiked(currentMedia.id);
+    final library = context.read<LibraryItemsCubit>();
+    final isCurrentlyLiked = await library.isTrackLiked(currentMedia);
     final newLikeState = !isCurrentlyLiked;
-    await playlistDao.setTrackLiked(currentMedia, newLikeState);
+    await library.setTrackLiked(currentMedia, newLikeState);
     if (mounted) {
       SnackbarService.showMessage(newLikeState
           ? AppLocalizations.of(context)!.playerLiked(currentMedia.title)

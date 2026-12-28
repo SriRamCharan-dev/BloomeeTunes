@@ -449,12 +449,50 @@ class _EqualizerViewState extends State<EqualizerView>
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(l10n.eqTitle,
-                                    style: TextStyle(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.95),
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w600)),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(l10n.eqTitle,
+                                          style: TextStyle(
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.95),
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w600)),
+                                      if (isEnabled)
+                                        StreamBuilder<double>(
+                                          stream: _engine.eqPreampDbStream,
+                                          initialData: _engine.eqPreampDb,
+                                          builder: (_, snap) {
+                                            final preamp = snap.data ?? 0.0;
+                                            final limiter =
+                                                _engine.usesFilterLimiter;
+                                            final label = preamp < -0.05
+                                                ? limiter
+                                                    ? 'Auto preamp ${preamp.toStringAsFixed(1)} dB · Soft limiter'
+                                                    : 'Auto preamp ${preamp.toStringAsFixed(1)} dB'
+                                                : limiter
+                                                    ? 'Unity gain · Soft limiter'
+                                                    : 'Unity gain · Auto preamp';
+                                            return Padding(
+                                              padding:
+                                                  const EdgeInsets.only(top: 2),
+                                              child: Text(
+                                                label,
+                                                style: TextStyle(
+                                                  color: accent.withValues(
+                                                      alpha: 0.85),
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w500,
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                    ],
+                                  ),
+                                ),
                                 BloomeeSwitch(
                                   value: isEnabled,
                                   onChanged: () {

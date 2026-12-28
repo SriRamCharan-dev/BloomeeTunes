@@ -8,6 +8,10 @@ class SettingsState extends Equatable {
   final String downPath;
   final String downQuality;
   final String strmQuality;
+  final String replayGainMode;
+  final String androidAudioOutput;
+  final bool autoDownloadLiked;
+  final bool autoDownloadWifiOnly;
   final bool autoBackup;
   final String historyClearTime;
   final bool autoGetCountry;
@@ -41,6 +45,10 @@ class SettingsState extends Equatable {
     required this.downPath,
     required this.downQuality,
     required this.strmQuality,
+    required this.replayGainMode,
+    required this.androidAudioOutput,
+    required this.autoDownloadLiked,
+    required this.autoDownloadWifiOnly,
     required this.autoBackup,
     required this.historyClearTime,
     required this.autoGetCountry,
@@ -71,6 +79,10 @@ class SettingsState extends Equatable {
     String? downPath,
     String? downQuality,
     String? strmQuality,
+    String? replayGainMode,
+    String? androidAudioOutput,
+    bool? autoDownloadLiked,
+    bool? autoDownloadWifiOnly,
     bool? autoBackup,
     String? historyClearTime,
     bool? autoGetCountry,
@@ -100,6 +112,10 @@ class SettingsState extends Equatable {
       downPath: downPath ?? this.downPath,
       downQuality: downQuality ?? this.downQuality,
       strmQuality: strmQuality ?? this.strmQuality,
+      replayGainMode: replayGainMode ?? this.replayGainMode,
+      androidAudioOutput: androidAudioOutput ?? this.androidAudioOutput,
+      autoDownloadLiked: autoDownloadLiked ?? this.autoDownloadLiked,
+      autoDownloadWifiOnly: autoDownloadWifiOnly ?? this.autoDownloadWifiOnly,
       autoBackup: autoBackup ?? this.autoBackup,
       historyClearTime: historyClearTime ?? this.historyClearTime,
       autoGetCountry: autoGetCountry ?? this.autoGetCountry,
@@ -139,6 +155,10 @@ class SettingsState extends Equatable {
         downPath,
         downQuality,
         strmQuality,
+        replayGainMode,
+        androidAudioOutput,
+        autoDownloadLiked,
+        autoDownloadWifiOnly,
         autoBackup,
         historyClearTime,
         autoGetCountry,
@@ -172,6 +192,10 @@ class SettingsInitial extends SettingsState {
           downPath: "",
           downQuality: "Medium",
           strmQuality: "High",
+          replayGainMode: ReplayGainValues.off,
+          androidAudioOutput: AndroidAudioOutputValues.audioTrack,
+          autoDownloadLiked: false,
+          autoDownloadWifiOnly: true,
           autoBackup: true,
           historyClearTime: "30",
           autoGetCountry: true,

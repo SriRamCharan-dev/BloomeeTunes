@@ -12,11 +12,15 @@ import 'package:path/path.dart' as path;
 import 'package:Bloomee/blocs/internet_connectivity/cubit/connectivity_cubit.dart';
 import 'package:Bloomee/core/models/exported.dart';
 import 'package:Bloomee/core/constants/setting_keys.dart';
+import 'package:Bloomee/plugins/utils/media_id.dart';
 import 'package:Bloomee/repository/bloomee/download_repository.dart';
 import 'package:Bloomee/screens/widgets/snackbar.dart';
+import 'package:Bloomee/services/db/dao/playlist_dao.dart';
 import 'package:Bloomee/services/db/global_db.dart';
 import 'package:Bloomee/services/db/dao/settings_dao.dart';
+import 'package:Bloomee/services/player/stream_quality_selector.dart';
 import 'package:bloc/bloc.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:equatable/equatable.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:async/async.dart';
@@ -29,7 +33,8 @@ class DownloaderCubit extends Cubit<DownloaderState> {
   final DownloadRepository _downloadRepo;
   final SettingsDAO _settingsDao;
   final PluginService _pluginService;
-  final RustDownloadService _downloadService = RustDownloadService();
+  final RustDownloadService _downloadService;
+  final Future<List<ConnectivityResult>> Function()? _connectivityCheck;
   Future<void>? _serviceInitialization;
   final List<DownloadProgress> _activeDownloads = [];
   StreamSubscription? _librarySubscription;
@@ -37,9 +42,11 @@ class DownloaderCubit extends Cubit<DownloaderState> {
   StreamSubscription<DownloadManagerEvent>? _downloadSubscription;
   List<Track> _downloadedSongs = [];
   final Set<String> _persistingTaskIds = <String>{};
+  final Set<String> _inFlightEnqueueIds = <String>{};
   bool _restoredSnapshots = false;
   Future<void>? _activeLoadFuture;
   bool _needsReload = false;
+  late final void Function(Track) _onTrackLikedHandler;
   // Tracks completion of initial downloaded songs load (prevents playback race)
   final CancelableCompleter<void> _initialLoadCompleter =
       CancelableCompleter<void>();
@@ -50,10 +57,16 @@ class DownloaderCubit extends Cubit<DownloaderState> {
     required DownloadRepository downloadRepo,
     required SettingsDAO settingsDao,
     required PluginService pluginService,
+    RustDownloadService? downloadService,
+    Future<List<ConnectivityResult>> Function()? connectivityCheck,
   })  : _downloadRepo = downloadRepo,
         _settingsDao = settingsDao,
         _pluginService = pluginService,
+        _downloadService = downloadService ?? RustDownloadService(),
+        _connectivityCheck = connectivityCheck,
         super(DownloaderInitial()) {
+    _onTrackLikedHandler = (track) => unawaited(autoCacheLikedTrack(track));
+    libraryItemsCubit.onTrackLiked = _onTrackLikedHandler;
     _setupLibrarySubscription();
     _loadDownloadedSongs();
     unawaited(_warmUpDownloadService());
@@ -404,9 +417,24 @@ class DownloaderCubit extends Cubit<DownloaderState> {
 
   /// The main public method to initiate a new download.
   Future<void> downloadSong(Track song, {bool showSnackbar = true}) async {
+    await _enqueueDownload(song, showSnackbar: showSnackbar);
+  }
+
+  Future<bool> _enqueueDownload(
+    Track song, {
+    required bool showSnackbar,
+  }) async {
+    if (_inFlightEnqueueIds.contains(song.id)) {
+      if (showSnackbar) {
+        SnackbarService.showMessage('${song.title} is already in the queue.');
+      }
+      return false;
+    }
+    _inFlightEnqueueIds.add(song.id);
     try {
       await _ensureDownloadServiceReady();
     } catch (error, stackTrace) {
+      _inFlightEnqueueIds.remove(song.id);
       log(
         'Failed to prepare download service for ${song.title}',
         name: 'DownloaderCubit',
@@ -416,57 +444,87 @@ class DownloaderCubit extends Cubit<DownloaderState> {
       if (showSnackbar) {
         SnackbarService.showMessage('Error: Download service is unavailable.');
       }
-      return;
-    }
-
-    if (connectivityCubit.state != ConnectivityState.connected) {
-      if (showSnackbar) SnackbarService.showMessage("No internet connection.");
-      return;
-    }
-
-    // Pre-download checks
-    final existingDownload = _findDownloadByMediaId(song.id);
-    if (existingDownload != null) {
-      if (existingDownload.status.state == DownloadState.paused ||
-          existingDownload.status.state == DownloadState.failed) {
-        await resumeDownload(existingDownload.task.taskId);
-        if (showSnackbar) {
-          SnackbarService.showMessage('Resuming ${song.title}...');
-        }
-      } else if (showSnackbar) {
-        SnackbarService.showMessage('${song.title} is already in the queue.');
-      }
-      return;
-    }
-
-    if (await _isAlreadyDownloaded(song)) {
-      if (showSnackbar) {
-        SnackbarService.showMessage("${song.title} is already downloaded.");
-      }
-      return;
-    }
-
-    if (showSnackbar) {
-      SnackbarService.showMessage("Preparing download for ${song.title}...");
+      return false;
     }
 
     try {
+      if (connectivityCubit.state != ConnectivityState.connected) {
+        if (showSnackbar) SnackbarService.showMessage("No internet connection.");
+        return false;
+      }
+
+      // Pre-download checks
+      final existingDownload = _findDownloadByMediaId(song.id);
+      if (existingDownload != null) {
+        if (existingDownload.status.state == DownloadState.paused ||
+            existingDownload.status.state == DownloadState.failed) {
+          await resumeDownload(existingDownload.task.taskId);
+          if (showSnackbar) {
+            SnackbarService.showMessage('Resuming ${song.title}...');
+          }
+        } else if (showSnackbar) {
+          SnackbarService.showMessage('${song.title} is already in the queue.');
+        }
+        return false;
+      }
+
+      if (await _isAlreadyDownloaded(song)) {
+        if (showSnackbar) {
+          SnackbarService.showMessage("${song.title} is already downloaded.");
+        }
+        return false;
+      }
+
+      if (showSnackbar) {
+        SnackbarService.showMessage("Preparing download for ${song.title}...");
+      }
+
       final directory = await _getDownloadDirectory();
       final storedQuality = await _settingsDao.getSettingStr(
         SettingKeys.downQuality,
         defaultValue: 'Medium',
       );
-      await _downloadService.enqueue(
+      final normalizedQuality = normalizeStoredStreamQualityLabel(
+        storedQuality,
+        fallback: AudioStreamQualityPreference.medium.label,
+      );
+      final taskId = await _downloadService.enqueue(
         request: EnqueueDownloadRequest(
           track: song,
           downloadDir: directory.path,
-          preferredQuality: storedQuality ?? 'Medium',
+          preferredQuality: normalizedQuality,
         ),
       );
+      // Rust enqueue does not deduplicate by track ID and emits taskUpdated
+      // asynchronously; record the queued task immediately so rapid or
+      // duplicate calls cannot enqueue the same track twice before the event
+      // arrives.
+      if (taskId.isNotEmpty &&
+          !_activeDownloads.any((item) => item.task.taskId == taskId)) {
+        _activeDownloads.insert(
+          0,
+          DownloadProgress(
+            task: DownloadTask(
+              taskId: taskId,
+              song: song,
+              mediaId: song.id,
+              fileName: '',
+              targetPath: '',
+            ),
+            status: const DownloadStatus(
+              state: DownloadState.queued,
+              progress: 0.0,
+              message: 'Queued',
+            ),
+          ),
+        );
+        _emitUpdatedState();
+      }
 
       if (showSnackbar) {
         SnackbarService.showMessage('Added ${song.title} to download queue');
       }
+      return true;
     } catch (e, stackTrace) {
       log(
         'Failed to queue download for ${song.title}',
@@ -478,6 +536,9 @@ class DownloaderCubit extends Cubit<DownloaderState> {
       if (showSnackbar) {
         SnackbarService.showMessage('Error: Could not start download.');
       }
+      return false;
+    } finally {
+      _inFlightEnqueueIds.remove(song.id);
     }
   }
 
@@ -503,8 +564,91 @@ class DownloaderCubit extends Cubit<DownloaderState> {
     await _downloadService.cancel(taskId);
   }
 
+  /// Returns a human-readable reason if auto-download is currently blocked
+  /// (offline or on mobile data with Wi-Fi only enabled), or `null` if allowed.
+  Future<String?> autoDownloadBlockReason({
+    bool ignoreWifiOnly = false,
+  }) async {
+    if (connectivityCubit.state != ConnectivityState.connected) {
+      return 'No internet connection.';
+    }
+    if (ignoreWifiOnly) return null;
+    final wifiOnly =
+        await _settingsDao.getSettingBool(SettingKeys.autoDownloadWifiOnly) ??
+            true;
+    if (!wifiOnly) return null;
+    bool unmetered;
+    try {
+      final results = await (_connectivityCheck?.call() ??
+          Connectivity().checkConnectivity());
+      unmetered = results.contains(ConnectivityResult.wifi) ||
+          results.contains(ConnectivityResult.ethernet);
+    } catch (_) {
+      unmetered = connectivityCubit.isUnmetered;
+    }
+    if (!unmetered) {
+      return 'Waiting for Wi-Fi (Wi-Fi only is enabled).';
+    }
+    return null;
+  }
+
+  /// Automatically caches a newly liked remote track at the user's preferred
+  /// download quality when auto-download is enabled.
+  Future<bool> autoCacheLikedTrack(Track song) async {
+    if (isClosed || isLocalMediaId(song.id)) return false;
+    final enabled =
+        await _settingsDao.getSettingBool(SettingKeys.autoDownloadLiked) ??
+            false;
+    if (!enabled || isClosed) return false;
+    if (await autoDownloadBlockReason() != null || isClosed) return false;
+    if (_inFlightEnqueueIds.contains(song.id)) return false;
+    if (_findDownloadByMediaId(song.id) != null) return false;
+    if (await _isAlreadyDownloaded(song) || isClosed) return false;
+    return _enqueueDownload(song, showSnackbar: false);
+  }
+
+  /// Queues all non-downloaded remote tracks from the Liked playlist at the
+  /// user's preferred download quality. Returns the number of queued tracks.
+  Future<int> syncLikedDownloads({bool ignoreWifiOnly = false}) async {
+    if (isClosed) return 0;
+    if (await autoDownloadBlockReason(ignoreWifiOnly: ignoreWifiOnly) != null) {
+      return 0;
+    }
+    if (isClosed) return 0;
+    try {
+      await _ensureDownloadServiceReady();
+    } catch (error, stackTrace) {
+      log(
+        'Cannot sync liked downloads: service unavailable',
+        name: 'DownloaderCubit',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return 0;
+    }
+    if (isClosed) return 0;
+    final liked =
+        await libraryItemsCubit.getPlaylistTracks(PlaylistDAO.likedPlaylist);
+    if (isClosed || liked == null || liked.isEmpty) return 0;
+    var queued = 0;
+    for (final track in liked) {
+      if (isClosed) break;
+      if (isLocalMediaId(track.id)) continue;
+      if (_inFlightEnqueueIds.contains(track.id)) continue;
+      if (_findDownloadByMediaId(track.id) != null) continue;
+      if (await _isAlreadyDownloaded(track)) continue;
+      if (await _enqueueDownload(track, showSnackbar: false)) {
+        queued++;
+      }
+    }
+    return queued;
+  }
+
   @override
   Future<void> close() async {
+    if (identical(libraryItemsCubit.onTrackLiked, _onTrackLikedHandler)) {
+      libraryItemsCubit.onTrackLiked = null;
+    }
     _libraryRefreshDebounce?.cancel();
     await _librarySubscription?.cancel();
     await _downloadSubscription?.cancel();

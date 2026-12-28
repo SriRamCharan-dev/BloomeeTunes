@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:developer';
+import 'dart:io' show Platform;
 import 'android_spatial.dart';
+import 'eq_dynamics.dart';
+import 'source_audio_info.dart';
 import 'spatial_audio.dart';
 import 'playback_watchdog.dart';
 
@@ -10,6 +13,42 @@ import 'package:rxdart/rxdart.dart';
 enum EngineState { idle, loading, buffering, ready, completed, error }
 
 enum LoopMode { off, one, all }
+
+enum ReplayGainMode {
+  off('off', 'Off'),
+  track('track', 'Track'),
+  album('album', 'Album');
+
+  final String key;
+  final String label;
+  const ReplayGainMode(this.key, this.label);
+
+  static ReplayGainMode fromStored(String? value) {
+    final normalized = value?.trim().toLowerCase();
+    for (final mode in values) {
+      if (mode.key == normalized) return mode;
+    }
+    return ReplayGainMode.off;
+  }
+}
+
+enum AndroidAudioOutput {
+  audioTrack('audiotrack', 'AudioTrack', 'audiotrack,opensles'),
+  openSles('opensles', 'OpenSL ES', 'opensles');
+
+  final String key;
+  final String label;
+  final String mpvValue;
+  const AndroidAudioOutput(this.key, this.label, this.mpvValue);
+
+  static AndroidAudioOutput fromStored(String? value) {
+    final normalized = value?.trim().toLowerCase();
+    for (final backend in values) {
+      if (backend.key == normalized) return backend;
+    }
+    return AndroidAudioOutput.audioTrack;
+  }
+}
 
 sealed class EngineResult {}
 
@@ -90,10 +129,73 @@ class PlayerEngine {
   set crossfadeDuration(Duration value) => _crossfadeDuration = value;
   SpatialMode spatialMode = SpatialMode.off;
   int headRadius = 88;
+  ReplayGainMode _replayGainMode = ReplayGainMode.off;
+  AndroidAudioOutput _androidAudioOutput = AndroidAudioOutput.audioTrack;
+  final bool _useFilterLimiter;
+  bool _filterLimiterUnavailable = false;
+  bool _floatFormatUnavailable = false;
+  Future<void>? _pendingEqFallback;
   final _passthrough = <Player>{};
   final _multichannel = <Player>{};
+  final Map<Player, ({int? bits, int? rate})> _playerSourceHints = {};
+  final Map<Player, int> _appliedSpatialRate = {};
+  final Map<Player, double> _lastAppliedPreampDb = {};
   bool get bypassMixer =>
       spatialMode == SpatialMode.hdmi || _passthrough.contains(_active);
+  ReplayGainMode get replayGainMode => _replayGainMode;
+  AndroidAudioOutput get androidAudioOutput => _androidAudioOutput;
+  bool get usesFilterLimiter => _useFilterLimiter && !_filterLimiterUnavailable;
+  double get eqPreampDb => _eqEnabled ? computeAutoPreampDb(_eqBandGains()) : 0.0;
+
+  List<double> _eqBandGains() =>
+      _eqBands.map((b) => b.gain).toList(growable: false);
+
+  bool _usingFilterPreampFor(Player player) =>
+      usesFilterLimiter && !_passthrough.contains(player);
+
+  double _preampDbFor(Player player) =>
+      (_eqEnabled && !_usingFilterPreampFor(player) && !_passthrough.contains(player))
+          ? computeAutoPreampDb(_eqBandGains())
+          : 0.0;
+
+  double _effectiveVolumeFor(Player player, double userVol) {
+    final clamped = userVol.clamp(0.0, 1.0);
+    return (clamped * 100.0 * preampVolumeMultiplier(_preampDbFor(player)))
+        .clamp(0.0, 100.0);
+  }
+
+  Future<void> _setNativeVolume(Player player, double userVol) async {
+    final preampDb = _preampDbFor(player);
+    final target = (userVol.clamp(0.0, 1.0) *
+            100.0 *
+            preampVolumeMultiplier(preampDb))
+        .clamp(0.0, 100.0);
+    final previous = _lastAppliedPreampDb[player];
+    // Keep any prior non-zero marker until a restore to 0 dB completes so a
+    // stale attenuated volume echo from libmpv cannot drag the UI slider down.
+    if (preampDb != 0.0) {
+      _lastAppliedPreampDb[player] = preampDb;
+    }
+    try {
+      await player.setVolume(target);
+      _lastAppliedPreampDb[player] = preampDb;
+    } catch (_) {
+      if (previous == null) {
+        _lastAppliedPreampDb.remove(player);
+      } else {
+        _lastAppliedPreampDb[player] = previous;
+      }
+      rethrow;
+    }
+  }
+
+  Future<String> _readPropertySafe(NativePlayer native, String key) async {
+    try {
+      return await native.getProperty(key);
+    } catch (_) {
+      return '';
+    }
+  }
 
   /// Snapshot of libmpv's output, before any OS or receiver processing.
   Future<String> outputInfo() async {
@@ -105,16 +207,108 @@ class PlayerEngine {
     try {
       final fields = await Future.wait([
         for (final key in ['format', 'samplerate', 'channels'])
-          native.getProperty('audio-out-params/$key'),
+          _readPropertySafe(native, 'audio-out-params/$key'),
+        _readPropertySafe(native, 'current-ao'),
       ]);
-      if (_disposed || gen != _generation || fields.any((v) => v.isEmpty)) {
+      if (_disposed ||
+          gen != _generation ||
+          fields.take(3).any((v) => v.isEmpty)) {
         return 'Output unavailable';
       }
-      final [format, rate, channels] = fields;
-      return '$format / $rate Hz / $channels';
+      final [format, rate, channels, ao] = fields;
+      final suffix = ao.trim().isNotEmpty ? ' (${ao.trim()})' : '';
+      return '$format / $rate Hz / $channels$suffix';
     } catch (_) {
       return 'Output unavailable';
     }
+  }
+
+  /// Reads pre-mixer codec, bitrate, sample rate, decoder format, channels,
+  /// and active audio output backend directly from libmpv.
+  Future<SourceAudioInfo?> refreshSourceInfo() async {
+    final player = _active;
+    final native = player.platform;
+    if (_disposed || !_hasMedia || native is! NativePlayer) {
+      if (!_disposed && _sourceInfoSubject.value != null) {
+        _sourceInfoSubject.add(null);
+      }
+      return null;
+    }
+    final gen = _generation;
+    try {
+      final fields = await Future.wait([
+        _readPropertySafe(native, 'audio-codec-name'),
+        _readPropertySafe(native, 'audio-bitrate'),
+        _readPropertySafe(native, 'audio-params/samplerate'),
+        _readPropertySafe(native, 'audio-params/format'),
+        _readPropertySafe(native, 'audio-params/channels'),
+        _readPropertySafe(native, 'current-ao'),
+      ]);
+      if (_disposed || gen != _generation || !identical(player, _active)) {
+        return _sourceInfoSubject.value;
+      }
+      final [codec, bitrate, sampleRate, format, channels, ao] = fields;
+      final hint = _playerSourceHints[player];
+      final info = SourceAudioInfo.parse(
+        codec: codec,
+        bitrate: bitrate,
+        sampleRate: sampleRate,
+        format: format,
+        channels: channels,
+        explicitBits: hint?.bits,
+        audioOutput: ao,
+      );
+      if (info != _sourceInfoSubject.value) {
+        _sourceInfoSubject.add(info);
+      }
+      final nativeRate = info?.sampleRate;
+      if (nativeRate != null &&
+          (spatialMode == SpatialMode.headphones ||
+              spatialMode == SpatialMode.surround) &&
+          _appliedSpatialRate[player] != nativeRate) {
+        await _applyEqualizerToPlayer(player, sampleRateOverride: nativeRate);
+      }
+      return info;
+    } catch (_) {
+      return _sourceInfoSubject.value;
+    }
+  }
+
+  void _clearSourceInfo() {
+    _sourceInfoTimer?.cancel();
+    _sourceInfoTimer = null;
+    _sourceInfoDebounceTimer?.cancel();
+    _sourceInfoDebounceTimer = null;
+    if (!_disposed && _sourceInfoSubject.value != null) {
+      _sourceInfoSubject.add(null);
+    }
+  }
+
+  void _scheduleSourceInfoProbes() {
+    _sourceInfoTimer?.cancel();
+    _sourceInfoProbeIndex = 0;
+    unawaited(refreshSourceInfo());
+    _queueNextSourceInfoProbe();
+  }
+
+  void _queueNextSourceInfoProbe() {
+    const delaysMs = [250, 700, 1600, 3200];
+    if (_disposed || _sourceInfoProbeIndex >= delaysMs.length) return;
+    final delay = Duration(milliseconds: delaysMs[_sourceInfoProbeIndex++]);
+    _sourceInfoTimer = Timer(delay, () {
+      if (_disposed || !_hasMedia) return;
+      unawaited(refreshSourceInfo());
+      _queueNextSourceInfoProbe();
+    });
+  }
+
+  void _scheduleSourceInfoRefreshDebounced() {
+    if (_disposed || !_hasMedia) return;
+    _sourceInfoDebounceTimer?.cancel();
+    _sourceInfoDebounceTimer = Timer(const Duration(milliseconds: 120), () {
+      if (_disposed || !_hasMedia) return;
+      unawaited(refreshSourceInfo());
+    });
   }
 
   Future<void> setSpatialMode(SpatialMode mode, int radius) async {
@@ -122,6 +316,59 @@ class PlayerEngine {
     headRadius = radius.clamp(70, 110);
     await _nativeConfiguration;
     await _applyEqualizer();
+  }
+
+  Future<void> setReplayGainMode(ReplayGainMode mode) async {
+    _replayGainMode = mode;
+    await _nativeConfiguration;
+    await Future.wait([
+      _applyReplayGain(_playerA),
+      _applyReplayGain(_playerB),
+    ]);
+  }
+
+  Future<void> setAndroidAudioOutput(AndroidAudioOutput backend) async {
+    _androidAudioOutput = backend;
+    await _nativeConfiguration;
+    if (!Platform.isAndroid || _disposed) return;
+    await Future.wait([
+      _applyAndroidAudioOutput(_playerA),
+      _applyAndroidAudioOutput(_playerB),
+    ]);
+  }
+
+  Future<void> _applyAndroidAudioOutput(Player player) async {
+    final native = player.platform;
+    if (!Platform.isAndroid ||
+        native is! NativePlayer ||
+        _passthrough.contains(player) ||
+        _multichannel.contains(player)) {
+      return;
+    }
+    try {
+      await native.setProperty('ao', _androidAudioOutput.mpvValue);
+    } catch (e) {
+      log('Could not set Android audio output: $e', name: 'PlayerEngine');
+    }
+  }
+
+  Future<void> _applyReplayGain(Player player) async {
+    final native = player.platform;
+    if (native is! NativePlayer) return;
+    try {
+      if (_passthrough.contains(player) ||
+          _replayGainMode == ReplayGainMode.off) {
+        await native.setProperty('replaygain', 'no');
+        await native.setProperty('replaygain-fallback', '0');
+        return;
+      }
+      await native.setProperty('replaygain', _replayGainMode.key);
+      await native.setProperty('replaygain-preamp', '0');
+      await native.setProperty('replaygain-clip', 'no');
+      await native.setProperty('replaygain-fallback', '0');
+    } catch (e) {
+      log('ReplayGain configuration unavailable: $e', name: 'PlayerEngine');
+    }
   }
 
   // Change route before the decoder negotiates its output.
@@ -139,7 +386,10 @@ class PlayerEngine {
 
     if (_passthrough.contains(player)) await reset();
     if (_multichannel.contains(player)) {
-      await native.setProperty('ao', 'opensles');
+      await native.setProperty(
+        'ao',
+        Platform.isAndroid ? _androidAudioOutput.mpvValue : 'auto',
+      );
       await native.setProperty('audio-channels', 'auto-safe');
       _multichannel.remove(player);
     }
@@ -151,6 +401,9 @@ class PlayerEngine {
         await native.setProperty('audio-spdif', 'eac3,truehd');
         if ((await native.getProperty('audio-spdif')).isEmpty) {
           throw StateError('HDMI passthrough unavailable');
+        }
+        if (!_isTransitioning) {
+          await _setNativeVolume(player, _userVolume).catchError((_) {});
         }
       } catch (e) {
         log('Passthrough unavailable: $e', name: 'PlayerEngine');
@@ -166,8 +419,13 @@ class PlayerEngine {
       } catch (e) {
         log('Multichannel output unavailable: $e', name: 'PlayerEngine');
       }
+    } else {
+      await _applyAndroidAudioOutput(player);
     }
-    if (!_disposed) await _applyEqualizerToPlayer(player);
+    if (!_disposed) {
+      await _applyReplayGain(player);
+      await _applyEqualizerToPlayer(player);
+    }
   }
 
   final VolumeFader _oldPlayerFader = VolumeFader();
@@ -182,6 +440,8 @@ class PlayerEngine {
 
   Uri? _pendingPreloadUri;
   Map<String, String>? _pendingPreloadHeaders;
+  int? _pendingPreloadSourceBits;
+  int? _pendingPreloadSourceRate;
   Uri? _preloadedNextUri;
   Map<String, String>? _preloadedNextHeaders;
   bool _standbyPreloaded = false;
@@ -245,6 +505,12 @@ class PlayerEngine {
       BehaviorSubject.seeded(Duration.zero);
   final BehaviorSubject<double> _volumeSubject = BehaviorSubject.seeded(1.0);
   final BehaviorSubject<double> _speedSubject = BehaviorSubject.seeded(1.0);
+  final BehaviorSubject<SourceAudioInfo?> _sourceInfoSubject =
+      BehaviorSubject.seeded(null);
+  final BehaviorSubject<double> _eqPreampDbSubject = BehaviorSubject.seeded(0.0);
+  Timer? _sourceInfoTimer;
+  Timer? _sourceInfoDebounceTimer;
+  int _sourceInfoProbeIndex = 0;
 
   final StreamController<void> _completionController =
       StreamController<void>.broadcast();
@@ -280,8 +546,13 @@ class PlayerEngine {
   Stream<bool> get equalizerEnabledStream => _eqEnabledSubject.stream;
   Stream<List<double>> get equalizerBandGainsStream =>
       _eqBandGainsSubject.stream;
+  Stream<double> get eqPreampDbStream => _eqPreampDbSubject.stream;
+  Stream<SourceAudioInfo?> get sourceInfoStream => _sourceInfoSubject.stream;
+  SourceAudioInfo? get sourceInfo => _sourceInfoSubject.value;
 
-  PlayerEngine({Player? playerA, Player? playerB}) {
+  PlayerEngine({Player? playerA, Player? playerB, bool? useFilterLimiter})
+      : _useFilterLimiter =
+            useFilterLimiter ?? (Platform.isWindows || Platform.isLinux) {
     _playerA = playerA ??
         Player(
             configuration: const PlayerConfiguration(
@@ -307,6 +578,12 @@ class PlayerEngine {
         if (value == 'yes') _handleNativeIdle(player);
       });
       try {
+        if (Platform.isAndroid) {
+          // media_kit defaults to legacy opensles; prefer AudioTrack (with
+          // automatic fallback to OpenSL ES). Note: bundled libmpv 0.35.1 does
+          // not include aaudio.
+          await native.setProperty('ao', _androidAudioOutput.mpvValue);
+        }
         // media_kit enables disk caching by default. In that mode mpv's byte
         // limit caps packet metadata, not downloaded audio. Bound both time
         // and in-memory bytes, including the paused standby player.
@@ -322,6 +599,7 @@ class PlayerEngine {
         await native.setProperty('network-timeout', '15');
         await native.setProperty('stream-lavf-o',
             'reconnect=1,reconnect_streamed=1,reconnect_delay_max=5');
+        await _applyReplayGain(player);
       } catch (error, stack) {
         log('Could not configure native playback buffering',
             name: 'PlayerEngine', error: error, stackTrace: stack);
@@ -374,8 +652,18 @@ class PlayerEngine {
         }
       }),
       _activePlayerSubject.switchMap((p) => p.stream.volume).listen((v) {
-        if (!_isTransitioning) _volumeSubject.add((v / 100.0).clamp(0.0, 1.0));
+        if (!_isTransitioning &&
+            _preampDbFor(_active) == 0.0 &&
+            (_lastAppliedPreampDb[_active] ?? 0.0) == 0.0) {
+          _volumeSubject.add((v / 100.0).clamp(0.0, 1.0));
+        }
       }),
+      _activePlayerSubject
+          .switchMap((p) => p.stream.audioParams)
+          .listen((_) => _scheduleSourceInfoRefreshDebounced()),
+      _activePlayerSubject
+          .switchMap((p) => p.stream.audioBitrate)
+          .listen((_) => _scheduleSourceInfoRefreshDebounced()),
       _playerA.stream.error.listen((error) {
         unawaited(_handlePlayerDiagnostic(_playerA, error));
       }),
@@ -396,6 +684,20 @@ class PlayerEngine {
       return;
     }
     _nativeDiagnostics[player] = error;
+    // libmpv validates lavfi filter names lazily at playback start rather than
+    // in setProperty('af', ...). If a build omits alimiter/volume/aformat,
+    // degrade once to the built-in format=floatp + softvol preamp path.
+    if (error.toLowerCase().contains('audio filter') &&
+        _eqEnabled &&
+        usesFilterLimiter) {
+      _filterLimiterUnavailable = true;
+      final fallback = _applyEqualizer();
+      _pendingEqFallback = fallback.whenComplete(() {
+        if (identical(_pendingEqFallback, fallback)) {
+          _pendingEqFallback = null;
+        }
+      });
+    }
     final generation = _generation;
     // Native error streams contain log messages, not terminal playback events.
     // Only an unloaded player or premature EOF authorizes an application retry.
@@ -442,6 +744,7 @@ class PlayerEngine {
     _watchdog.stop();
     _hasMedia = false;
     _suppressIdleUntilMediaLoads = false;
+    _clearSourceInfo();
     _playingSubject.add(false);
     _stateSubject.add(EngineState.error);
     _errorController.add(error);
@@ -539,7 +842,9 @@ class PlayerEngine {
       {Map<String, String>? httpHeaders,
       bool autoPlay = true,
       bool atmos = false,
-      Duration? initialPosition}) async {
+      Duration? initialPosition,
+      int? sourceBits,
+      int? sourceRate}) async {
     if (_disposed) return EngineFailure('Engine disposed');
     _switchingTrack = false;
     _watchdog.stop();
@@ -547,6 +852,9 @@ class PlayerEngine {
     _lastPlaybackPosition = initialPosition ?? Duration.zero;
     final gen = ++_generation;
     _nativeDiagnostics.remove(_active);
+    _clearSourceInfo();
+    _playerSourceHints[_active] = (bits: sourceBits, rate: sourceRate);
+    _appliedSpatialRate.remove(_active);
 
     _oldPlayerFader.cancel();
     _newPlayerFader.cancel();
@@ -564,7 +872,7 @@ class PlayerEngine {
       if (_disposed || _generation != gen) return EngineCanceled();
       await _prepareAudio(_active, atmos: atmos);
       if (_disposed || _generation != gen) return EngineCanceled();
-      await _active.setVolume(_userVolume * 100.0);
+      await _setNativeVolume(_active, _userVolume);
       await _active.open(
           Media(uri.toString(),
               httpHeaders: httpHeaders, start: initialPosition),
@@ -572,6 +880,7 @@ class PlayerEngine {
       if (_disposed || _generation != gen) return EngineCanceled();
 
       _hasMedia = true;
+      _scheduleSourceInfoProbes();
       if (autoPlay) _watchPlayback();
       // Filters were applied before open to avoid rebuilding a live graph.
       _deriveState();
@@ -588,9 +897,19 @@ class PlayerEngine {
       if (_pendingPreloadUri != null) {
         final uri = _pendingPreloadUri!;
         final headers = _pendingPreloadHeaders;
+        final bits = _pendingPreloadSourceBits;
+        final rate = _pendingPreloadSourceRate;
         _pendingPreloadUri = null;
         _pendingPreloadHeaders = null;
-        return openDirect(uri, httpHeaders: headers, autoPlay: autoPlay);
+        _pendingPreloadSourceBits = null;
+        _pendingPreloadSourceRate = null;
+        return openDirect(
+          uri,
+          httpHeaders: headers,
+          autoPlay: autoPlay,
+          sourceBits: bits,
+          sourceRate: rate,
+        );
       }
       return EngineFailure('Not preloaded');
     }
@@ -617,7 +936,7 @@ class PlayerEngine {
       _stopPlayer(oldPlayer);
       if (_generation != gen || _disposed) return EngineCanceled();
 
-      await newPlayer.setVolume(_userVolume * 100.0);
+      await _setNativeVolume(newPlayer, _userVolume);
       if (_generation != gen || _disposed) return EngineCanceled();
 
       if (autoPlay && pauseEpoch == _pauseEpoch) {
@@ -638,7 +957,9 @@ class PlayerEngine {
       _preloadedNextUri = null;
       _hasMedia = true;
 
+      _clearSourceInfo();
       _swapActivePlayer();
+      _scheduleSourceInfoProbes();
       if (pauseEpoch != _pauseEpoch) {
         await newPlayer.pause();
       } else if (autoPlay) {
@@ -667,9 +988,19 @@ class PlayerEngine {
       if (_pendingPreloadUri != null) {
         final uri = _pendingPreloadUri!;
         final headers = _pendingPreloadHeaders;
+        final bits = _pendingPreloadSourceBits;
+        final rate = _pendingPreloadSourceRate;
         _pendingPreloadUri = null;
         _pendingPreloadHeaders = null;
-        return openDirect(uri, httpHeaders: headers, autoPlay: true);
+        _pendingPreloadSourceBits = null;
+        _pendingPreloadSourceRate = null;
+        return openDirect(
+          uri,
+          httpHeaders: headers,
+          autoPlay: true,
+          sourceBits: bits,
+          sourceRate: rate,
+        );
       }
       return EngineFailure('Not preloaded');
     }
@@ -712,7 +1043,9 @@ class PlayerEngine {
       _preloadedNextUri = null;
       _hasMedia = true;
 
+      _clearSourceInfo();
       _swapActivePlayer();
+      _scheduleSourceInfoProbes();
       if (pauseEpoch != _pauseEpoch) {
         await newPlayer.pause();
       } else {
@@ -725,7 +1058,12 @@ class PlayerEngine {
 
       if (_disposed || _generation != gen) return EngineCanceled();
       _oldPlayerFader.fade(oldPlayer, oldStartVol, 0.0, duration);
-      _newPlayerFader.fade(newPlayer, 0.0, _userVolume * 100.0, duration);
+      _newPlayerFader.fade(
+        newPlayer,
+        0.0,
+        _effectiveVolumeFor(newPlayer, _userVolume),
+        duration,
+      );
 
       _fadeCleanupTimer = Timer(duration, () async {
         if (!_disposed) {
@@ -733,17 +1071,26 @@ class PlayerEngine {
           _newPlayerFader.cancel();
           await _stopPlayer(oldPlayer);
           if (_disposed || _generation != gen) return;
-          await oldPlayer.setVolume(_userVolume * 100.0).catchError((_) {});
-          await newPlayer.setVolume(_userVolume * 100.0).catchError((_) {});
+          await _setNativeVolume(oldPlayer, _userVolume).catchError((_) {});
+          await _setNativeVolume(newPlayer, _userVolume).catchError((_) {});
           if (_disposed || _generation != gen) return;
           _isTransitioning = false;
 
           if (_pendingPreloadUri != null) {
             final uri = _pendingPreloadUri!;
             final headers = _pendingPreloadHeaders;
+            final bits = _pendingPreloadSourceBits;
+            final rate = _pendingPreloadSourceRate;
             _pendingPreloadUri = null;
             _pendingPreloadHeaders = null;
-            preloadNext(uri, httpHeaders: headers);
+            _pendingPreloadSourceBits = null;
+            _pendingPreloadSourceRate = null;
+            preloadNext(
+              uri,
+              httpHeaders: headers,
+              sourceBits: bits,
+              sourceRate: rate,
+            );
           }
         }
       });
@@ -756,7 +1103,7 @@ class PlayerEngine {
       _newPlayerFader.cancel();
       _fadeCleanupTimer?.cancel();
       _isTransitioning = false;
-      _active.setVolume(_userVolume * 100.0).catchError((_) {});
+      _setNativeVolume(_active, _userVolume).catchError((_) {});
       _triggerEngineFailure(e.toString());
       return EngineFailure(e);
     }
@@ -771,7 +1118,7 @@ class PlayerEngine {
     }
     _isTransitioning = true;
     final startVol = (_aIsActive ? _playerAVolume : _playerBVolume)
-        .clamp(0.0, _userVolume * 100.0);
+        .clamp(0.0, _effectiveVolumeFor(player, _userVolume));
     _oldPlayerFader.cancel();
     _oldPlayerFader.fade(player, startVol, 0.0, duration);
     _fadeOutCleanupTimer?.cancel();
@@ -779,7 +1126,7 @@ class PlayerEngine {
       if (!_disposed) {
         _oldPlayerFader.cancel();
         _stopPlayer(player);
-        player.setVolume(_userVolume * 100.0).catchError((_) {});
+        _setNativeVolume(player, _userVolume).catchError((_) {});
         _isTransitioning = false;
       }
     });
@@ -793,6 +1140,9 @@ class PlayerEngine {
     ++_preloadEpoch;
     _watchdog.stop();
     _nativeDiagnostics.clear();
+    _clearSourceInfo();
+    _playerSourceHints.clear();
+    _appliedSpatialRate.clear();
 
     _oldPlayerFader.cancel();
     _newPlayerFader.cancel();
@@ -807,6 +1157,8 @@ class PlayerEngine {
     _preloadedNextHeaders = null;
     _pendingPreloadUri = null;
     _pendingPreloadHeaders = null;
+    _pendingPreloadSourceBits = null;
+    _pendingPreloadSourceRate = null;
 
     if (!keepLoadingState) _suppressIdleUntilMediaLoads = false;
 
@@ -818,8 +1170,10 @@ class PlayerEngine {
     try {
       await Future.wait([_playerA.stop(), _playerB.stop()]);
       if (_disposed || gen != _generation) return;
-      final vol = _userVolume * 100.0;
-      await Future.wait([_playerA.setVolume(vol), _playerB.setVolume(vol)]);
+      await Future.wait([
+        _setNativeVolume(_playerA, _userVolume),
+        _setNativeVolume(_playerB, _userVolume),
+      ]);
     } catch (e) {
       log('Stop error: $e', name: 'PlayerEngine');
     }
@@ -862,8 +1216,10 @@ class PlayerEngine {
     if (_disposed) return;
     _userVolume = value.clamp(0.0, 1.0);
     if (!_isTransitioning) {
-      final vol = _userVolume * 100.0;
-      await Future.wait([_playerA.setVolume(vol), _playerB.setVolume(vol)]);
+      await Future.wait([
+        _setNativeVolume(_playerA, _userVolume),
+        _setNativeVolume(_playerB, _userVolume),
+      ]);
     }
     _volumeSubject.add(_userVolume);
   }
@@ -883,7 +1239,10 @@ class PlayerEngine {
         [_playerA.setPlaylistMode(mpvMode), _playerB.setPlaylistMode(mpvMode)]);
   }
 
-  Future<bool> preloadNext(Uri uri, {Map<String, String>? httpHeaders}) async {
+  Future<bool> preloadNext(Uri uri,
+      {Map<String, String>? httpHeaders,
+      int? sourceBits,
+      int? sourceRate}) async {
     if (_disposed) return false;
     if (bypassMixer) return false;
     if (_standbyPreloaded &&
@@ -903,6 +1262,8 @@ class PlayerEngine {
     if (_isTransitioning) {
       _pendingPreloadUri = uri;
       _pendingPreloadHeaders = httpHeaders;
+      _pendingPreloadSourceBits = sourceBits;
+      _pendingPreloadSourceRate = sourceRate;
       _preloadedNextUri = uri;
       _preloadedNextHeaders = httpHeaders;
       return true;
@@ -911,6 +1272,8 @@ class PlayerEngine {
     try {
       await _nativeConfiguration;
       if (!current()) return false;
+      _playerSourceHints[target] = (bits: sourceBits, rate: sourceRate);
+      _appliedSpatialRate.remove(target);
       await _prepareAudio(target);
       if (!current()) return false;
       _nativeDiagnostics.remove(target);
@@ -924,6 +1287,8 @@ class PlayerEngine {
       _standbyPreloaded = true;
       _pendingPreloadUri = null;
       _pendingPreloadHeaders = null;
+      _pendingPreloadSourceBits = null;
+      _pendingPreloadSourceRate = null;
       log('Next track preloaded', name: 'PlayerEngine');
       return true;
     } catch (e) {
@@ -943,6 +1308,10 @@ class PlayerEngine {
     _standbyPreloaded = false;
     _pendingPreloadUri = null;
     _pendingPreloadHeaders = null;
+    _pendingPreloadSourceBits = null;
+    _pendingPreloadSourceRate = null;
+    _playerSourceHints.remove(_standby);
+    _appliedSpatialRate.remove(_standby);
     if (!_isTransitioning && !_switchingTrack) await _stopPlayer(_standby);
   }
 
@@ -1020,6 +1389,7 @@ class PlayerEngine {
   ///   via the post-crossfade Timer in crossfadeToPreloaded.
   Future<void> _applyEqualizer() async {
     if (_disposed) return;
+    _eqPreampDbSubject.add(eqPreampDb);
     try {
       if (_isTransitioning) {
         // During crossfade, only update the new active player (post-swap).
@@ -1037,46 +1407,119 @@ class PlayerEngine {
     }
   }
 
-  Future<void> _applyEqualizerToPlayer(Player player) async {
+  Future<void> _applyEqualizerToPlayer(Player player,
+      {int? sampleRateOverride}) async {
     if (_disposed) return;
     try {
       if (_passthrough.contains(player)) return;
-      final eq = _eqEnabled ? _buildEqualizerFilter() : '';
-      final effect = spatialMode.filter(headRadius);
-      final filter = [eq, effect].where((part) => part.isNotEmpty).join(',');
+      final gains = _eqBandGains();
+      final hasActiveBand = gains.any((g) => g.abs() >= 0.05);
+      final nativeRate = sampleRateOverride ??
+          (identical(player, _active)
+              ? _sourceInfoSubject.value?.sampleRate
+              : null) ??
+          _playerSourceHints[player]?.rate;
+      final effect = spatialMode.filter(headRadius, sampleRate: nativeRate);
       final platform = player.platform;
       if (platform is NativePlayer) {
+        String buildEq({required bool limiter, required bool floatFormat}) =>
+            _eqEnabled
+                ? buildEqualizerFilterChain(
+                    gains: gains,
+                    includeFilterLimiter: limiter,
+                    includeFloatFormat: floatFormat,
+                  )
+                : '';
+        String join(String eq, String fx) =>
+            [eq, fx].where((part) => part.isNotEmpty).join(',');
+
+        final initialLimiter = usesFilterLimiter;
+        final initialFloat = !_floatFormatUnavailable;
+        final eq = buildEq(limiter: initialLimiter, floatFormat: initialFloat);
+        var applied = false;
         try {
-          await platform.setProperty('af', filter);
-        } catch (error) {
-          if (effect.isEmpty) rethrow;
-          await platform.setProperty('af', eq);
-          log('Spatial filter unavailable: $error', name: 'PlayerEngine');
+          await platform.setProperty('af', join(eq, effect));
+          applied = true;
+        } catch (firstError) {
+          // 1. Keep EQ + limiter intact if only the spatial graph failed.
+          if (effect.isNotEmpty) {
+            try {
+              await platform.setProperty('af', eq);
+              log('Spatial filter unavailable: $firstError',
+                  name: 'PlayerEngine');
+              applied = true;
+            } catch (_) {}
+          }
+
+          // 2. Retry without format=format=floatp / aformat before dropping limiter.
+          if (!applied && _eqEnabled && initialFloat && hasActiveBand) {
+            final eqNoFloat =
+                buildEq(limiter: initialLimiter, floatFormat: false);
+            try {
+              await platform.setProperty('af', join(eqNoFloat, effect));
+              _floatFormatUnavailable = true;
+              applied = true;
+            } catch (noFloatError) {
+              if (effect.isNotEmpty) {
+                try {
+                  await platform.setProperty('af', eqNoFloat);
+                  _floatFormatUnavailable = true;
+                  log('Spatial filter unavailable: $noFloatError',
+                      name: 'PlayerEngine');
+                  applied = true;
+                } catch (_) {}
+              }
+            }
+          }
+
+          // 3. Only disable filter limiter/volume when stripping them succeeds.
+          if (!applied && initialLimiter && _eqEnabled) {
+            final floatAttempts =
+                !_floatFormatUnavailable && hasActiveBand
+                    ? [true, false]
+                    : [false];
+            for (final useFloat in floatAttempts) {
+              final eqNoLimiter =
+                  buildEq(limiter: false, floatFormat: useFloat);
+              try {
+                await platform.setProperty('af', join(eqNoLimiter, effect));
+                _filterLimiterUnavailable = true;
+                if (!useFloat && hasActiveBand) _floatFormatUnavailable = true;
+                applied = true;
+                break;
+              } catch (limiterFallbackError) {
+                if (effect.isNotEmpty) {
+                  try {
+                    await platform.setProperty('af', eqNoLimiter);
+                    _filterLimiterUnavailable = true;
+                    if (!useFloat && hasActiveBand) {
+                      _floatFormatUnavailable = true;
+                    }
+                    log('Spatial filter unavailable: $limiterFallbackError',
+                        name: 'PlayerEngine');
+                    applied = true;
+                    break;
+                  } catch (_) {}
+                }
+              }
+            }
+          }
+
+          if (!applied) rethrow;
         }
+        if (nativeRate != null) {
+          _appliedSpatialRate[player] = nativeRate;
+        }
+      }
+      if (_disposed) return;
+      final desiredPreamp = _preampDbFor(player);
+      _eqPreampDbSubject.add(eqPreampDb);
+      if (!_isTransitioning && _lastAppliedPreampDb[player] != desiredPreamp) {
+        await _setNativeVolume(player, _userVolume);
       }
     } catch (e) {
       log('Equalizer apply to player error: $e', name: 'PlayerEngine');
     }
-  }
-
-  String _buildEqualizerFilter() {
-    final parts = <String>[];
-    for (var i = 0; i < _eqBands.length; i++) {
-      final band = _eqBands[i];
-      if (band.gain.abs() < 0.05) continue;
-
-      final width = switch (i) {
-        0 || 1 => 1.8,
-        8 || 9 => 1.6,
-        _ => 1.25,
-      };
-
-      parts.add(
-        'equalizer=f=${band.centerFrequency}:t=o:w=$width:g=${band.gain.toStringAsFixed(2)}',
-      );
-    }
-    if (parts.isEmpty) return '';
-    return 'lavfi=[${parts.join(',')}]';
   }
 
   Future<void> dispose() async {
@@ -1090,6 +1533,8 @@ class PlayerEngine {
     _fadeCleanupTimer?.cancel();
     _fadeOutCleanupTimer?.cancel();
     _eqApplyDebounceTimer?.cancel();
+    _sourceInfoTimer?.cancel();
+    _sourceInfoDebounceTimer?.cancel();
     _isTransitioning = false;
 
     for (final sub in _subs) {
@@ -1097,6 +1542,7 @@ class PlayerEngine {
     }
 
     await _nativeConfiguration;
+    await _pendingEqFallback;
     await _activePlayerSubject.close();
     await Future.wait([_playerA.dispose(), _playerB.dispose()]);
     await _stateSubject.close();
@@ -1106,6 +1552,8 @@ class PlayerEngine {
     await _bufferedSubject.close();
     await _volumeSubject.close();
     await _speedSubject.close();
+    await _sourceInfoSubject.close();
+    await _eqPreampDbSubject.close();
     await _completionController.close();
     await _errorController.close();
     await _eqEnabledSubject.close();

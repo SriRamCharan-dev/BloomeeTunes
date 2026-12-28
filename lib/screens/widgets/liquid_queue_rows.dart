@@ -8,6 +8,7 @@ import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/core/theme/liquid_surface.dart';
 import 'package:Bloomee/screens/widgets/like_widget.dart';
 import 'package:Bloomee/screens/widgets/snackbar.dart';
+import 'package:Bloomee/screens/widgets/source_quality_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -139,6 +140,10 @@ class _LiquidQueueRowsState extends State<LiquidQueueRows> {
                                 fontWeight: FontWeight.w700,
                                 color: AppTheme.primaryColor1,
                               ),
+                            ),
+                            const SourceQualityBadge(
+                              padding: EdgeInsets.only(top: 4),
+                              compact: true,
                             ),
                           ],
                         ),

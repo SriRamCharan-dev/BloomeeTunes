@@ -190,11 +190,14 @@ pub fn atomic_write(dest_path: &str, content: &[u8]) -> io::Result<()> {
 
 // ── Quality normalization ─────────────────────────────────────────────────────
 
-/// Canonicalize an arbitrary quality string to "Low", "Medium", or "High".
+/// Canonicalize an arbitrary quality string to "Low", "Medium", "High",
+/// "Lossless", or "Hi-Res".
 pub fn normalize_quality(preference: &str) -> &'static str {
     match preference.trim().to_ascii_lowercase().as_str() {
-        "low" => "Low",
-        "high" => "High",
+        "low" | "96 kbps" | "96kbps" | "64 kbps" | "64kbps" => "Low",
+        "high" | "320 kbps" | "320kbps" | "256 kbps" | "256kbps" => "High",
+        "lossless" => "Lossless",
+        "hi-res" => "Hi-Res",
         _ => "Medium",
     }
 }

@@ -23,6 +23,7 @@ class LibraryItemsCubit extends Cubit<LibraryItemsState> {
   StreamSubscription? _playlistWatcher;
   final PlaylistDAO _playlistDao;
   final LibraryDAO _libraryDao;
+  void Function(Track track)? onTrackLiked;
 
   LibraryItemsCubit({
     required PlaylistDAO playlistDao,
@@ -212,6 +213,9 @@ class LibraryItemsCubit extends Cubit<LibraryItemsState> {
   /// Like or unlike a track.
   Future<void> setTrackLiked(Track track, bool liked) async {
     await _playlistDao.setTrackLiked(track, liked);
+    if (liked) {
+      onTrackLiked?.call(track);
+    }
   }
 
   /// Get all playlist names containing a given track.

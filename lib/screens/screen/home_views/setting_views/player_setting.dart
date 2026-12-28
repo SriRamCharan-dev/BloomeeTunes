@@ -9,6 +9,7 @@ import 'package:Bloomee/blocs/settings_cubit/cubit/settings_cubit.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/screens/screen/home_views/setting_views/setting_shared_widgets.dart';
 import 'package:Bloomee/screens/screen/player_views/equalizer_view.dart';
+import 'package:Bloomee/services/player/player_engine.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
@@ -53,6 +54,8 @@ class PlayerSettings extends StatelessWidget {
       body: BlocBuilder<SettingsCubit, SettingsState>(
         buildWhen: (prev, curr) =>
             prev.strmQuality != curr.strmQuality ||
+            prev.replayGainMode != curr.replayGainMode ||
+            prev.androidAudioOutput != curr.androidAudioOutput ||
             prev.autoPlay != curr.autoPlay ||
             prev.autoResolveUnavailableTracks !=
                 curr.autoResolveUnavailableTracks ||
@@ -84,8 +87,8 @@ class PlayerSettings extends StatelessWidget {
                     icon: MingCute.cellphone_vibration_line,
                     title: l10n.playerSettingStreamQuality,
                     subtitle: 'Prefer the selected source on the next track. '
-                        'Hi-Res requires lossless audio above 48 kHz at 24 bits or more. '
-                        'Uses the best available alternative if missing.',
+                        'Lossless accepts untagged lossless and falls back to Hi-Res when CD quality is absent. '
+                        'Hi-Res requires lossless audio above 48 kHz at 24 bits or more.',
                     options: qualities.values.toList(),
                     selected: qualities[state.strmQuality] ??
                         l10n.playerSettingQualityHigh,
@@ -101,13 +104,60 @@ class PlayerSettings extends StatelessWidget {
                     icon: const Icon(Icons.graphic_eq),
                     label: const Text('Check player output'),
                     onPressed: () async {
+                      final source = await player.engine.refreshSourceInfo();
                       final output = await player.engine.outputInfo();
                       if (!context.mounted) return;
+                      final sourceText = source?.compactBadge ?? 'Unavailable';
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Player output: $output')),
+                        SnackBar(
+                          content: Text(
+                            'Source: $sourceText · Output: $output',
+                          ),
+                        ),
                       );
                     },
                   ),
+                  const SettingDivider(),
+                  SettingQualityChipRow(
+                    icon: Icons.volume_down_rounded,
+                    title: 'ReplayGain normalization',
+                    subtitle:
+                        'Evens out volume jumps using ReplayGain tags with clipping protection. Untagged streams stay at unity gain.',
+                    options: ReplayGainMode.values.map((m) => m.label).toList(),
+                    selected: ReplayGainMode.fromStored(state.replayGainMode)
+                        .label,
+                    onSelected: (label) async {
+                      final mode = ReplayGainMode.values
+                          .firstWhere((m) => m.label == label);
+                      await context
+                          .read<SettingsCubit>()
+                          .setReplayGainMode(mode.key);
+                      await player.configureReplayGain(mode);
+                    },
+                  ),
+                  if (Platform.isAndroid) ...[
+                    const SettingDivider(),
+                    SettingQualityChipRow(
+                      icon: Icons.speaker_group_rounded,
+                      title: 'Android audio backend',
+                      subtitle:
+                          'AudioTrack is recommended for lower jitter on modern Android (falls back to OpenSL ES if needed). Applies on the next track.',
+                      options: AndroidAudioOutput.values
+                          .map((b) => b.label)
+                          .toList(),
+                      selected: AndroidAudioOutput.fromStored(
+                        state.androidAudioOutput,
+                      ).label,
+                      onSelected: (label) async {
+                        final backend = AndroidAudioOutput.values
+                            .firstWhere((b) => b.label == label);
+                        await context
+                            .read<SettingsCubit>()
+                            .setAndroidAudioOutput(backend.key);
+                        await player.configureAndroidAudioOutput(backend);
+                      },
+                    ),
+                  ],
                   if (Platform.isAndroid ||
                       Platform.isWindows ||
                       Platform.isLinux) ...[
@@ -395,9 +445,9 @@ class _SpatialControlsState extends State<_SpatialControls> {
     final description = switch (mode) {
       SpatialMode.off => 'No additional spatial processing.',
       SpatialMode.surround =>
-        'Headphone room simulation with early reflections at 48 kHz.',
+        'Headphone room simulation with early reflections at the track\'s native sample rate.',
       SpatialMode.headphones =>
-        'Adjust the head model for two virtual speakers at 48 kHz.',
+        'Adjust the head model for two virtual speakers at the track\'s native sample rate.',
       SpatialMode.android =>
         'Prefers 5.1 on compatible routes. Enable spatial audio and head tracking in Android device settings.',
       SpatialMode.hdmi =>

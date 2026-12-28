@@ -13,6 +13,8 @@ class SettingKeys {
   // ── Playback ────────────────────────────────────────────────────────────────
   static const String spatialMode = 'spatialMode';
   static const String headRadius = 'headRadius';
+  static const String replayGainMode = 'replayGainMode';
+  static const String androidAudioOutput = 'androidAudioOutput';
   static const String strmQuality = "streamQuality";
   static const String autoPlay = "autoPlaySimilarItems";
   static const String autoResolveUnavailableTracks =
@@ -45,6 +47,12 @@ class SettingKeys {
   /// Special playlist name for downloaded tracks.
   static const String downloadPlaylist = "_DOWNLOADS";
   static const String downQuality = "downloadQuality";
+
+  /// Auto-download newly liked tracks at [downQuality]. Stored as bool.
+  static const String autoDownloadLiked = "autoDownloadLiked";
+
+  /// Restrict auto-downloads to Wi-Fi / ethernet. Stored as bool.
+  static const String autoDownloadWifiOnly = "autoDownloadWifiOnly";
 
   // ── Backup ──────────────────────────────────────────────────────────────────
   static const String autoBackup = "autoBackup";
@@ -149,4 +157,21 @@ class EqSourceValues {
 
   /// Pass audio through without in-app EQ so the device system EQ can apply.
   static const String device = 'device';
+}
+
+/// Valid values for [SettingKeys.replayGainMode].
+class ReplayGainValues {
+  ReplayGainValues._();
+
+  static const String off = 'off';
+  static const String track = 'track';
+  static const String album = 'album';
+}
+
+/// Valid values for [SettingKeys.androidAudioOutput].
+class AndroidAudioOutputValues {
+  AndroidAudioOutputValues._();
+
+  static const String audioTrack = 'audiotrack';
+  static const String openSles = 'opensles';
 }

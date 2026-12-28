@@ -329,6 +329,18 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     if (changed && !_isDisposed) await refreshAudioSource();
   }
 
+  Future<void> configureReplayGain(ReplayGainMode mode) async {
+    await engine.setReplayGainMode(mode);
+    final dao = SettingsDAO(DBProvider.db);
+    await dao.putSettingStr(SettingKeys.replayGainMode, mode.key);
+  }
+
+  Future<void> configureAndroidAudioOutput(AndroidAudioOutput backend) async {
+    await engine.setAndroidAudioOutput(backend);
+    final dao = SettingsDAO(DBProvider.db);
+    await dao.putSettingStr(SettingKeys.androidAudioOutput, backend.key);
+  }
+
   Future<void> reloadPreferences() => _restoreEngineSettings();
 
   Future<void> _restoreEngineSettings() async {
@@ -343,6 +355,14 @@ class BloomeeMusicPlayer extends BaseAudioHandler
               88;
       _resolver.mode = mode;
       await engine.setSpatialMode(mode, radius);
+      final replayGain = ReplayGainMode.fromStored(
+        await dao.getSettingStr(SettingKeys.replayGainMode),
+      );
+      await engine.setReplayGainMode(replayGain);
+      final androidAo = AndroidAudioOutput.fromStored(
+        await dao.getSettingStr(SettingKeys.androidAudioOutput),
+      );
+      await engine.setAndroidAudioOutput(androidAo);
       final cfStr = await dao.getSettingStr(SettingKeys.crossfadeDuration);
       engine.crossfadeDuration =
           Duration(seconds: int.tryParse(cfStr ?? '0') ?? 0);
@@ -790,6 +810,8 @@ class BloomeeMusicPlayer extends BaseAudioHandler
           resolved.$2.uri,
           httpHeaders: resolved.$2.headers,
           atmos: resolved.$2.atmos,
+          sourceBits: resolved.$2.sourceBits,
+          sourceRate: resolved.$2.sourceRate,
           // Complete loading and establish the resume point before deciding
           // to play. Pause may arrive while the native open is awaiting I/O.
           autoPlay: false,
@@ -958,8 +980,12 @@ class BloomeeMusicPlayer extends BaseAudioHandler
         engine.clearPreload(); // ignore: discarded_futures
         return;
       }
-      final ok =
-          await engine.preloadNext(source.uri, httpHeaders: source.headers);
+      final ok = await engine.preloadNext(
+        source.uri,
+        httpHeaders: source.headers,
+        sourceBits: source.sourceBits,
+        sourceRate: source.sourceRate,
+      );
       if (!_isDisposed && ok && identical(_preResolveOp, op)) {
         _standbySource = source;
         _preloadedTrackId = track.id;

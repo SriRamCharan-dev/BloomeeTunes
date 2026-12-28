@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:Bloomee/blocs/downloader/cubit/downloader_cubit.dart';
 import 'package:Bloomee/blocs/settings_cubit/cubit/settings_cubit.dart';
 import 'package:Bloomee/services/player/stream_quality_selector.dart';
 import 'package:Bloomee/screens/screen/home_views/setting_views/setting_shared_widgets.dart';
@@ -70,12 +71,80 @@ class _DownloadSettingsState extends State<DownloadSettings> {
                       AudioStreamQualityPreference.low,
                       AudioStreamQualityPreference.medium,
                       AudioStreamQualityPreference.high,
+                      AudioStreamQualityPreference.lossless,
+                      AudioStreamQualityPreference.hiRes,
                     ]
                         .map((q) => q.label)
                         .toList(),
                     selected: state.downQuality,
                     onSelected: (v) =>
                         context.read<SettingsCubit>().setDownQuality(v),
+                  ),
+                  const SettingDivider(),
+                  SettingToggleTile(
+                    icon: Icons.favorite_rounded,
+                    title: 'Auto-download liked tracks',
+                    subtitle:
+                        'Cache favorited tracks offline at your selected download quality.',
+                    value: state.autoDownloadLiked,
+                    onChanged: (v) async {
+                      await context
+                          .read<SettingsCubit>()
+                          .setAutoDownloadLiked(v);
+                      if (v && context.mounted) {
+                        final downloader = context.read<DownloaderCubit>();
+                        final blockReason =
+                            await downloader.autoDownloadBlockReason();
+                        if (blockReason != null) {
+                          SnackbarService.showMessage(
+                            'Auto-download enabled. $blockReason',
+                          );
+                          return;
+                        }
+                        final queued = await downloader.syncLikedDownloads();
+                        if (queued > 0) {
+                          SnackbarService.showMessage(
+                            'Queued $queued liked track${queued == 1 ? '' : 's'} for offline playback.',
+                          );
+                        }
+                      }
+                    },
+                  ),
+                  if (state.autoDownloadLiked) ...[
+                    const SettingDivider(),
+                    SettingToggleTile(
+                      icon: Icons.wifi_rounded,
+                      title: 'Wi-Fi only',
+                      subtitle:
+                          'Avoid downloading favorites over mobile data.',
+                      value: state.autoDownloadWifiOnly,
+                      onChanged: (v) => context
+                          .read<SettingsCubit>()
+                          .setAutoDownloadWifiOnly(v),
+                    ),
+                  ],
+                  const SettingDivider(),
+                  SettingNavTile(
+                    icon: Icons.cloud_download_rounded,
+                    title: 'Cache liked tracks now',
+                    subtitle:
+                        'Queue any un-downloaded favorites at your preferred quality.',
+                    roundBottom: true,
+                    onTap: () async {
+                      final downloader = context.read<DownloaderCubit>();
+                      final blockReason =
+                          await downloader.autoDownloadBlockReason();
+                      if (blockReason != null) {
+                        SnackbarService.showMessage(blockReason);
+                        return;
+                      }
+                      final queued = await downloader.syncLikedDownloads();
+                      SnackbarService.showMessage(
+                        queued > 0
+                            ? 'Queued $queued liked track${queued == 1 ? '' : 's'}.'
+                            : 'No eligible liked tracks to download right now.',
+                      );
+                    },
                   ),
                 ],
               ),

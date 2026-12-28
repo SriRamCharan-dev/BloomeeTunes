@@ -7,7 +7,7 @@
 **A liquid-glass, local-first & plugin-powered music player built with Flutter & Rust.**
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-3.2.0--personal.12%20(2012)-ffb2be?style=for-the-badge" />
+  <img alt="Version" src="https://img.shields.io/badge/version-3.2.0--personal.13%20(2013)-ffb2be?style=for-the-badge" />
   <img alt="Platform" src="https://img.shields.io/badge/Android-ARM64-3DDC84?style=for-the-badge&logo=android&logoColor=white" />
   <img alt="Windows" src="https://img.shields.io/badge/Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" />
   <img alt="Linux" src="https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black" />
@@ -50,7 +50,16 @@ Personal fork of **[HemantKArya/BloomeeTunes](https://github.com/HemantKArya/Blo
 
 ---
 
-## ✨ What's New in the Afterglow Personal Edition (`3.2.0-personal.12`)
+## ✨ What's New in the Afterglow Personal Edition (`3.2.0-personal.13`)
+
+### 🎚️ Audio Pipeline Upgrades (`2013`)
+- **Live Source Quality Badge:** Compact glass pill in Now Playing & Up Next showing real pre-mixer `codec · bitrate · sample rate` from `libmpv` (omitting fake bit depth on lossy streams). Tap it to compare pre-mixer source vs post-mixer output (`Audio Signal`).
+- **Automatic EQ Preamp & Limiter Protection:** Cascaded RBJ peaking-EQ headroom calculation keeps cut-only `Buds Pro 3` presets at `0.0 dB` while attenuating boosts automatically. Uses `aformat=sample_fmts=fltp` + `volume=…dB` + `alimiter` on full desktop `libmpv`, and `format=format=floatp` + cubic `softvol` auto-preamp on Android's bundled `libmpv 0.35.1` (fixing silent cut-only EQ failure on integer-decoded 16-bit WAV / 24-bit FLAC).
+- **Optional ReplayGain / Loudness Normalization:** `Off` / `Track` / `Album` modes in Player Settings (`replaygain-clip=no`, `replaygain-fallback=0` so untagged plugin streams stay at unity gain).
+- **Modern Android Output Backend:** Prefers `audiotrack,opensles` over legacy `opensles` (with a toggle in Player Settings; bundled Android `libmpv 0.35.1` does not include `aaudio`).
+- **Native-Rate Spatial Math:** Removed forced `48 kHz` resampling in `spatial_audio.dart` so `Custom HRTF` / `Virtual surround` compute Woodworth delays at the track's native sample rate on full `libmpv`.
+- **Smart Lossless / Hi-Res Selector:** Accepts untagged `Quality.lossless`, falls back `Lossless → Hi-Res`, and `Hi-Res → any Lossless → lossy` in both Dart playback selection and Rust downloader resolution.
+- **Auto-Download Liked Tracks:** Optional Wi-Fi-only caching of liked tracks at your preferred quality, with offline/mobile-data status feedback and duplicate-enqueue protection.
 
 ### 🫧 Afterglow Liquid Glass UI & Fluid Motion
 - **5-Tab Shell:** Clean `Home (Listen Now)`, `Explore`, `Library` (`Playlists` / `Local` / `Offline`), `Search`, and unified `Settings` (all player, audio, plugin, offline, local music, notification, backup, and app preferences consolidated cleanly under Settings).
@@ -108,8 +117,8 @@ flutter analyze --no-pub
 # Build signed personal ARM64 APK (requires gitignored android/key.properties & android/app/bloomee.jks)
 flutter build apk --release --no-pub --split-per-abi \
   --target-platform android-arm64 \
-  --build-name 3.2.0-personal.12 \
-  --build-number 12
+  --build-name 3.2.0-personal.13 \
+  --build-number 13
 ```
 
 > **Note:** Signing credentials (`android/key.properties` and `android/app/bloomee.jks`) are gitignored and must remain local.
