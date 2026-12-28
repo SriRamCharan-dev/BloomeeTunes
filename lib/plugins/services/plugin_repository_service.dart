@@ -1,5 +1,6 @@
-import 'dart:convert';
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:Bloomee/services/db/dao/settings_dao.dart';
 import 'package:Bloomee/plugins/models/plugin_repository.dart';
@@ -24,21 +25,52 @@ class PluginRepositoryService {
     return completer.future;
   }
 
-  /// Fetch and parse a repository from a URL
-  Future<PluginRepositoryModel> fetchRepository(String url) async {
-    try {
-      final response =
-          await http.get(Uri.parse(url)).timeout(const Duration(seconds: 15));
-      if (response.statusCode == 200) {
-        final jsonMap = jsonDecode(response.body);
-        return PluginRepositoryModel.fromJson(url, jsonMap);
-      } else {
-        throw Exception(
-            'Failed to fetch repository: HTTP ${response.statusCode}');
+  static const Duration defaultTimeout = Duration(seconds: 35);
+  static const int defaultMaxRetries = 2;
+
+  /// Fetch and parse a repository from a URL with a 35s timeout and automatic
+  /// retries for slow/throttled connections.
+  Future<PluginRepositoryModel> fetchRepository(
+    String url, {
+    Duration timeout = defaultTimeout,
+    int maxRetries = defaultMaxRetries,
+    http.Client? client,
+  }) async {
+    final uri = Uri.parse(url);
+    Object? lastError;
+    final totalAttempts = maxRetries + 1;
+
+    for (var attempt = 0; attempt < totalAttempts; attempt++) {
+      try {
+        final response = client != null
+            ? await client.get(uri).timeout(timeout)
+            : await http.get(uri).timeout(timeout);
+        if (response.statusCode == 200) {
+          final jsonMap = jsonDecode(response.body);
+          return PluginRepositoryModel.fromJson(url, jsonMap);
+        }
+        final retryableStatus =
+            response.statusCode == 429 || response.statusCode >= 500;
+        lastError =
+            Exception('Failed to fetch repository: HTTP ${response.statusCode}');
+        if (!retryableStatus || attempt == totalAttempts - 1) {
+          throw lastError;
+        }
+      } on FormatException catch (e) {
+        throw Exception('Failed to parse repository at $url: $e');
+      } catch (e) {
+        lastError = e;
+        final transient = e is TimeoutException ||
+            e is SocketException ||
+            e is http.ClientException;
+        if (!transient || attempt == totalAttempts - 1) {
+          throw Exception('Failed to parse repository at $url: $e');
+        }
       }
-    } catch (e) {
-      throw Exception('Failed to parse repository at $url: $e');
+      await Future<void>.delayed(Duration(seconds: attempt + 1));
     }
+
+    throw Exception('Failed to parse repository at $url: $lastError');
   }
 
   /// Get the list of saved repository URLs

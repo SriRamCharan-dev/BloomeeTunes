@@ -147,39 +147,45 @@ class _PluginBootstrapOverlayState extends State<PluginBootstrapOverlay>
   Widget _buildOverlay(BuildContext context) {
     final l10n = AppLocalizations.of(context);
 
-    return BackdropFilter(
-      filter: ImageFilter.blur(sigmaX: 4, sigmaY: 4),
-      child: FadeTransition(
-        opacity: _fadeIn,
-        child: Container(
-          color: _bgBase,
-          child: Center(
-            child: SingleChildScrollView(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: _maxContentWidth),
-                child: ValueListenableBuilder<_Phase>(
-                  valueListenable: _phase,
-                  builder: (context, phase, _) {
-                    return AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 400),
-                      child: phase == _Phase.noInternet
-                          ? _NoInternetBody(
-                              onRetry: _run,
-                              onExit: _exitApp,
-                            )
-                          : phase == _Phase.failed
-                              ? _ErrorBody(
-                                  onRetry: _run,
-                                  errors: _errors,
-                                )
-                              : _SpinnerBody(
-                                  pulse: _pulse,
-                                  progress: _progress,
-                                  isDone: phase == _Phase.success,
-                                  l10n: l10n,
-                                ),
-                    );
-                  },
+    return Material(
+      color: _bgBase,
+      type: MaterialType.canvas,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 4, sigmaY: 4),
+        child: FadeTransition(
+          opacity: _fadeIn,
+          child: Container(
+            color: _bgBase,
+            child: Center(
+              child: SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: _maxContentWidth),
+                  child: ValueListenableBuilder<_Phase>(
+                    valueListenable: _phase,
+                    builder: (context, phase, _) {
+                      return AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 400),
+                        child: phase == _Phase.noInternet
+                            ? PluginBootstrapNoInternetBody(
+                                onRetry: _run,
+                                onSkip: widget.onComplete,
+                                onExit: _exitApp,
+                              )
+                            : phase == _Phase.failed
+                                ? PluginBootstrapErrorBody(
+                                    onRetry: _run,
+                                    onSkip: widget.onComplete,
+                                    errors: _errors,
+                                  )
+                                : _SpinnerBody(
+                                    pulse: _pulse,
+                                    progress: _progress,
+                                    isDone: phase == _Phase.success,
+                                    l10n: l10n,
+                                  ),
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
@@ -289,13 +295,17 @@ class _SpinnerBody extends StatelessWidget {
   }
 }
 
-class _ErrorBody extends StatelessWidget {
-  const _ErrorBody({
+@visibleForTesting
+class PluginBootstrapErrorBody extends StatelessWidget {
+  const PluginBootstrapErrorBody({
+    super.key,
     required this.onRetry,
+    required this.onSkip,
     required this.errors,
   });
 
   final VoidCallback onRetry;
+  final VoidCallback onSkip;
   final List<String> errors;
 
   @override
@@ -325,7 +335,7 @@ class _ErrorBody extends StatelessWidget {
             Text(
               AppLocalizations.of(context)!.pluginBootstrapIncomplete,
               textAlign: TextAlign.center,
-              style: TextStyle(
+              style: const TextStyle(
                 color: Colors.white,
                 fontSize: 20,
                 fontWeight: FontWeight.w700,
@@ -341,16 +351,23 @@ class _ErrorBody extends StatelessWidget {
                 height: 1.55,
               ),
             ),
-            const SizedBox(height: 28),
-            if (errors.isNotEmpty)
+            const SizedBox(height: 22),
+            if (errors.isNotEmpty) ...[
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 160),
                 child: SingleChildScrollView(
-                  child: SelectableText(errors.join('\n'),
-                      style:
-                          const TextStyle(color: Colors.white70, fontSize: 12)),
+                  child: SelectableText(
+                    errors.join('\n'),
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 12,
+                      height: 1.4,
+                    ),
+                  ),
                 ),
               ),
+              const SizedBox(height: 18),
+            ],
             SizedBox(
               width: double.infinity,
               child: FilledButton(
@@ -365,9 +382,27 @@ class _ErrorBody extends StatelessWidget {
                 ),
                 child: Text(
                   AppLocalizations.of(context)!.pluginRepositoryActionRetry,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 15,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: TextButton(
+                onPressed: onSkip,
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.white70,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                child: const Text(
+                  'Skip for now',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
                   ),
                 ),
               ),
@@ -379,13 +414,17 @@ class _ErrorBody extends StatelessWidget {
   }
 }
 
-class _NoInternetBody extends StatelessWidget {
-  const _NoInternetBody({
+@visibleForTesting
+class PluginBootstrapNoInternetBody extends StatelessWidget {
+  const PluginBootstrapNoInternetBody({
+    super.key,
     required this.onRetry,
+    required this.onSkip,
     required this.onExit,
   });
 
   final VoidCallback onRetry;
+  final VoidCallback onSkip;
   final VoidCallback onExit;
 
   @override
@@ -421,7 +460,7 @@ class _NoInternetBody extends StatelessWidget {
             Text(
               AppLocalizations.of(context)!.pluginBootstrapInternetTitle,
               textAlign: TextAlign.center,
-              style: TextStyle(
+              style: const TextStyle(
                 color: Colors.white,
                 fontSize: 20,
                 fontWeight: FontWeight.w700,
@@ -474,6 +513,24 @@ class _NoInternetBody extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: TextButton(
+                onPressed: onSkip,
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.white70,
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                ),
+                child: const Text(
+                  'Skip for now',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
             ),
           ],
         ),

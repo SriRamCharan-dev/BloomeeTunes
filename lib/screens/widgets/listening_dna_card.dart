@@ -1,14 +1,23 @@
+import 'dart:math' as math;
+
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/core/theme/liquid_surface.dart';
 import 'package:Bloomee/services/recommendations/listening_dna.dart';
 import 'package:flutter/material.dart';
 
-/// Liquid-glass **Listening DNA** card computed 100% locally on device.
-/// Displays top time-of-day mood, 4-part mood distribution bar, listening
-/// streak, plays/favorites/discovery KPIs, and top 3 artists.
+/// Redesigned dark liquid-glass **Listening DNA** report card shown at the top
+/// of Settings. All four sections derive from the same play history:
+/// 1. Top time-of-day mood (largest headline, violet panel + orbital art, 4 bars)
+/// 2. Favorite artists (ranked top 3 by play count with album thumbnails)
+/// 3. Listening streaks (large current streak, personal best, 7 day tiles)
+/// 4. Discovery ratio (lavender ring with centered percentage & play counts)
 class ListeningDnaCard extends StatelessWidget {
   final Future<ListeningDna>? future;
   const ListeningDnaCard({super.key, this.future});
+
+  static const _lavender = Color(0xFFC4B5FD);
+  static const _pink = AppTheme.accentColor1; // #FFB2BE
 
   @override
   Widget build(BuildContext context) {
@@ -17,287 +26,898 @@ class ListeningDnaCard extends StatelessWidget {
       builder: (context, snapshot) {
         final dna = snapshot.data;
         return LiquidSurface(
-          borderRadius: BorderRadius.circular(25),
+          borderRadius: BorderRadius.circular(26),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
             child: dna == null
                 ? const SizedBox(
-                    height: 92,
+                    height: 180,
                     child: Center(
                       child: CircularProgressIndicator(
                         strokeWidth: 2.2,
-                        color: AppTheme.accentColor1,
+                        color: _pink,
                       ),
                     ),
                   )
-                : dna.isEmpty
-                    ? _emptyState()
-                    : _content(dna),
+                : _ReportBody(dna: dna),
           ),
         );
       },
     );
   }
+}
 
-  Widget _emptyState() {
-    return const Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
+class _ReportBody extends StatelessWidget {
+  final ListeningDna dna;
+  const _ReportBody({required this.dna});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final isDesktop = w >= 680;
+        final sideBySideBottom = w >= 360;
+
+        final moodPanel = _MoodPanel(dna: dna);
+        final artistsPanel = _ArtistsPanel(dna: dna);
+        final streakPanel = _StreakPanel(dna: dna);
+        final discoveryPanel = _DiscoveryPanel(dna: dna);
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _Header(isDemo: dna.isDemo),
+            const SizedBox(height: 12),
+            if (isDesktop) ...[
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(flex: 11, child: moodPanel),
+                    const SizedBox(width: 12),
+                    Expanded(flex: 9, child: artistsPanel),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(flex: 11, child: streakPanel),
+                    const SizedBox(width: 12),
+                    Expanded(flex: 9, child: discoveryPanel),
+                  ],
+                ),
+              ),
+            ] else ...[
+              moodPanel,
+              const SizedBox(height: 10),
+              artistsPanel,
+              const SizedBox(height: 10),
+              if (sideBySideBottom)
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: streakPanel),
+                      const SizedBox(width: 10),
+                      Expanded(child: discoveryPanel),
+                    ],
+                  ),
+                )
+              else ...[
+                streakPanel,
+                const SizedBox(height: 10),
+                discoveryPanel,
+              ],
+            ],
+            const SizedBox(height: 12),
+            _Footer(dna: dna),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _Header extends StatelessWidget {
+  final bool isDemo;
+  const _Header({required this.isDemo});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
       children: [
-        Text(
-          'LISTENING DNA',
-          style: TextStyle(
-            fontFamily: 'Unageo',
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 1.5,
-            color: AppTheme.accentColor1,
+        const Expanded(
+          child: Text(
+            'LISTENING DNA',
+            style: TextStyle(
+              fontFamily: 'Unageo',
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.5,
+              color: ListeningDnaCard._pink,
+            ),
           ),
         ),
-        SizedBox(height: 6),
-        Text(
-          'Play a few tracks to unlock your taste profile',
-          style: TextStyle(
-            fontFamily: 'Unageo',
-            fontSize: 17,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.4,
-            color: AppTheme.primaryColor1,
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            color: isDemo
+                ? const Color(0x28C4B5FD)
+                : Colors.white.withValues(alpha: 0.08),
+            border: Border.all(
+              color: isDemo
+                  ? const Color(0x66C4B5FD)
+                  : Colors.white.withValues(alpha: 0.16),
+              width: 0.85,
+            ),
           ),
-        ),
-        SizedBox(height: 4),
-        Text(
-          'Your top mood, streaks, favorite artists, and discovery ratio stay 100% local on this device.',
-          style: TextStyle(
-            fontFamily: 'Gilroy',
-            fontSize: 13,
-            height: 1.35,
-            color: AppTheme.mutedColor,
+          child: Text(
+            isDemo ? 'Demo insights' : 'Local history',
+            style: TextStyle(
+              fontFamily: 'Unageo',
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.2,
+              color: isDemo ? const Color(0xFFE7E0FF) : AppTheme.primaryColor2,
+            ),
           ),
         ),
       ],
     );
   }
+}
 
-  Widget _content(ListeningDna dna) {
-    const moodColors = <Color>[
-      Color(0xFFFFD8A8), // Morning amber
-      Color(0xFFFFB2BE), // Afternoon rose
-      Color(0xFFC084FC), // Evening violet
-      Color(0xFF6366F1), // Night indigo
-    ];
-    const moodLabels = <String>['AM', 'PM', 'Eve', 'Night'];
+class _MoodPanel extends StatelessWidget {
+  final ListeningDna dna;
+  const _MoodPanel({required this.dna});
 
+  @override
+  Widget build(BuildContext context) {
+    final maxCount = dna.windowCounts.fold<int>(0, math.max);
+    final winnerIdx = dna.topMood.index;
+
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: const Color(0x3EC4B5FD),
+          width: 0.9,
+        ),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFF281B44),
+            Color(0xFF1A132C),
+            Color(0xFF141021),
+          ],
+          stops: [0.0, 0.55, 1.0],
+        ),
+      ),
+      child: Stack(
+        children: [
+          const Positioned(
+            top: -18,
+            right: -18,
+            width: 146,
+            height: 146,
+            child: IgnorePointer(
+              child: CustomPaint(painter: _OrbitalPainter()),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 15, 16, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'TOP TIME-OF-DAY MOOD',
+                      style: TextStyle(
+                        fontFamily: 'Unageo',
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.2,
+                        color: ListeningDnaCard._lavender,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      dna.moodHeadline,
+                      style: const TextStyle(
+                        fontFamily: 'Unageo',
+                        fontSize: 26,
+                        height: 1.08,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.9,
+                        color: AppTheme.primaryColor1,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      'Most played ${dna.topMood.rangeLabel} · Time pattern',
+                      style: const TextStyle(
+                        fontFamily: 'Gilroy',
+                        fontSize: 12.5,
+                        color: Color(0xFFD8CFF0),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    for (var i = 0; i < 4; i++) ...[
+                      if (i > 0) const SizedBox(width: 8),
+                      Expanded(
+                        child: _MoodBar(
+                          window: DnaMoodWindow.values[i],
+                          count: dna.windowCounts[i],
+                          ratio: maxCount > 0
+                              ? (dna.windowCounts[i] / maxCount)
+                              : 0.0,
+                          isWinner: i == winnerIdx && maxCount > 0,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MoodBar extends StatelessWidget {
+  final DnaMoodWindow window;
+  final int count;
+  final double ratio;
+  final bool isWinner;
+
+  const _MoodBar({
+    required this.window,
+    required this.count,
+    required this.ratio,
+    required this.isWinner,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final barHeight = 8.0 + (ratio.clamp(0.0, 1.0) * 32.0);
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'LISTENING DNA',
-                    style: TextStyle(
-                      fontFamily: 'Unageo',
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.5,
-                      color: AppTheme.accentColor1,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    dna.moodHeadline,
-                    style: const TextStyle(
-                      fontFamily: 'Unageo',
-                      fontSize: 21,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.6,
-                      color: AppTheme.primaryColor1,
-                    ),
-                  ),
-                ],
+        SizedBox(
+          height: 44,
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: Container(
+              height: barHeight,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                color: isWinner
+                    ? ListeningDnaCard._pink
+                    : Colors.white.withValues(alpha: 0.14),
+                boxShadow: isWinner
+                    ? [
+                        BoxShadow(
+                          color: ListeningDnaCard._pink.withValues(alpha: 0.38),
+                          blurRadius: 12,
+                          offset: const Offset(0, 2),
+                        ),
+                      ]
+                    : null,
               ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-              decoration: AppTheme.glassPill(radius: 999, active: dna.streakDays > 0),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.local_fire_department_rounded,
-                    size: 14,
-                    color: AppTheme.accentColor1,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    '${dna.streakDays}d streak',
-                    style: const TextStyle(
-                      fontFamily: 'Unageo',
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                      color: AppTheme.primaryColor1,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        // 4-part mood distribution bar
-        ClipRRect(
-          borderRadius: BorderRadius.circular(999),
-          child: SizedBox(
-            height: 7,
-            child: Row(
-              children: [
-                for (var i = 0; i < 4; i++)
-                  if (dna.dayPartShares[i] > 0.01)
-                    Expanded(
-                      flex: (dna.dayPartShares[i] * 1000).round().clamp(1, 1000),
-                      child: ColoredBox(color: moodColors[i]),
-                    ),
-              ],
             ),
           ),
         ),
         const SizedBox(height: 6),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            for (var i = 0; i < 4; i++)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: moodColors[i],
-                    ),
+        Text(
+          window.compactRange,
+          maxLines: 1,
+          style: TextStyle(
+            fontFamily: 'Unageo',
+            fontSize: 10.5,
+            fontWeight: isWinner ? FontWeight.w700 : FontWeight.w500,
+            fontFeatures: const [FontFeature.tabularFigures()],
+            color: isWinner
+                ? AppTheme.primaryColor1
+                : const Color(0xFFAFA6C9),
+          ),
+        ),
+        Text(
+          window.shortLabel,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontFamily: 'Gilroy',
+            fontSize: 10,
+            color: isWinner
+                ? ListeningDnaCard._pink
+                : const Color(0xFF9389AF),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _OrbitalPainter extends CustomPainter {
+  const _OrbitalPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width * 0.56, size.height * 0.44);
+    final ringPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..color = const Color(0x33C4B5FD);
+
+    // Subtle soft glow behind orbital core.
+    canvas.drawCircle(
+      c,
+      36,
+      Paint()
+        ..shader = const RadialGradient(
+          colors: [
+            Color(0x45C4B5FD),
+            Color(0x18FFB2BE),
+            Colors.transparent,
+          ],
+        ).createShader(Rect.fromCircle(center: c, radius: 36)),
+    );
+
+    for (final (rx, ry, rot) in const [
+      (28.0, 14.0, -0.45),
+      (46.0, 22.0, -0.22),
+      (64.0, 32.0, 0.18),
+    ]) {
+      canvas.save();
+      canvas.translate(c.dx, c.dy);
+      canvas.rotate(rot);
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset.zero, width: rx * 2, height: ry * 2),
+        ringPaint,
+      );
+      canvas.restore();
+    }
+
+    // Core + subtle pink orbital dot.
+    canvas.drawCircle(c, 5.5, Paint()..color = const Color(0x66C4B5FD));
+    canvas.drawCircle(
+      c + const Offset(-20, 15),
+      3.5,
+      Paint()..color = const Color(0xCCFFB2BE),
+    );
+    canvas.drawCircle(
+      c + const Offset(28, -22),
+      2.2,
+      Paint()..color = const Color(0xB3EAE2FF),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _ArtistsPanel extends StatelessWidget {
+  final ListeningDna dna;
+  const _ArtistsPanel({required this.dna});
+
+  @override
+  Widget build(BuildContext context) {
+    final maxPlays = dna.topArtists.isEmpty ? 1 : dna.topArtists.first.plays;
+
+    return _SubPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          const Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'FAVORITE ARTISTS',
+                  style: TextStyle(
+                    fontFamily: 'Unageo',
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.2,
+                    color: AppTheme.mutedColor,
                   ),
-                  const SizedBox(width: 4),
-                  Text(
-                    '${moodLabels[i]} ${(dna.dayPartShares[i] * 100).round()}%',
-                    style: const TextStyle(
-                      fontFamily: 'Gilroy',
-                      fontSize: 11,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                      color: AppTheme.mutedColor,
-                    ),
+                ),
+              ),
+              Text(
+                'By plays',
+                style: TextStyle(
+                  fontFamily: 'Gilroy',
+                  fontSize: 11,
+                  color: Color(0xFFAAA2BF),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (dna.topArtists.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                'Play tracks to rank your top three artists.',
+                style: TextStyle(
+                  fontFamily: 'Gilroy',
+                  fontSize: 12.5,
+                  color: AppTheme.mutedColor,
+                ),
+              ),
+            )
+          else
+            Column(
+              children: [
+                for (var i = 0; i < dna.topArtists.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 9),
+                  _ArtistRow(
+                    rank: i + 1,
+                    artist: dna.topArtists[i],
+                    share: dna.topArtists[i].plays / math.max(1, maxPlays),
                   ),
                 ],
-              ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        // 3 compact KPI pills
-        Row(
-          children: [
-            Expanded(child: _kpi('Plays', '${dna.totalPlays}')),
-            const SizedBox(width: 8),
-            Expanded(child: _kpi('Favorites', '${dna.favoriteCount}')),
-            const SizedBox(width: 8),
-            Expanded(child: _kpi('Discovery', '${dna.discoveryPercent}%')),
-          ],
-        ),
-        if (dna.topArtists.isNotEmpty) ...[
-          const SizedBox(height: 14),
-          const Text(
-            'Top Artists',
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ArtistRow extends StatelessWidget {
+  final int rank;
+  final ListeningDnaArtist artist;
+  final double share;
+
+  const _ArtistRow({
+    required this.rank,
+    required this.artist,
+    required this.share,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final playLabel = artist.plays == 1 ? '1 play' : '${artist.plays} plays';
+    return Row(
+      children: [
+        SizedBox(
+          width: 16,
+          child: Text(
+            '$rank',
             style: TextStyle(
               fontFamily: 'Unageo',
               fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-              color: AppTheme.primaryColor2,
+              fontWeight: FontWeight.w800,
+              fontFeatures: const [FontFeature.tabularFigures()],
+              color: rank == 1 ? ListeningDnaCard._pink : AppTheme.mutedColor,
             ),
           ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+        ),
+        const SizedBox(width: 6),
+        AfterglowArtworkBox(
+          imageUrl: artist.artworkUrl,
+          fallbackUrl: artist.fallbackArtworkUrl,
+          width: 36,
+          height: 36,
+          radius: 9,
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              for (var i = 0; i < dna.topArtists.length; i++)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(999),
-                    color: Colors.white.withValues(alpha: 0.06),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.14),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
+              Text(
+                artist.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontFamily: 'Unageo',
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.primaryColor1,
+                ),
+              ),
+              const SizedBox(height: 4),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: SizedBox(
+                  height: 3,
+                  child: Stack(
+                    fit: StackFit.expand,
                     children: [
-                      Text(
-                        '#${i + 1}',
-                        style: const TextStyle(
-                          fontFamily: 'Unageo',
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.accentColor1,
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        dna.topArtists[i].$1,
-                        style: const TextStyle(
-                          fontFamily: 'Unageo',
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: AppTheme.primaryColor1,
+                      ColoredBox(color: Colors.white.withValues(alpha: 0.10)),
+                      FractionallySizedBox(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: share.clamp(0.12, 1.0),
+                        child: ColoredBox(
+                          color: rank == 1
+                              ? ListeningDnaCard._pink
+                              : ListeningDnaCard._lavender.withValues(
+                                  alpha: 0.72,
+                                ),
                         ),
                       ),
                     ],
                   ),
                 ),
+              ),
             ],
           ),
-        ],
+        ),
+        const SizedBox(width: 10),
+        Text(
+          playLabel,
+          style: const TextStyle(
+            fontFamily: 'Gilroy',
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            fontFeatures: [FontFeature.tabularFigures()],
+            color: AppTheme.primaryColor2,
+          ),
+        ),
       ],
     );
   }
+}
 
-  Widget _kpi(String label, String value) {
+class _StreakPanel extends StatelessWidget {
+  final ListeningDna dna;
+  const _StreakPanel({required this.dna});
+
+  @override
+  Widget build(BuildContext context) {
+    final currentUnit = dna.streakDays == 1 ? 'day' : 'days';
+    final bestUnit = dna.bestStreakDays == 1 ? 'day' : 'days';
+
+    return _SubPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          const Text(
+            'LISTENING STREAKS',
+            style: TextStyle(
+              fontFamily: 'Unageo',
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.2,
+              color: AppTheme.mutedColor,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                '${dna.streakDays}',
+                style: const TextStyle(
+                  fontFamily: 'Unageo',
+                  fontSize: 28,
+                  height: 1.0,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                  color: AppTheme.primaryColor1,
+                ),
+              ),
+              const SizedBox(width: 5),
+              Text(
+                currentUnit,
+                style: const TextStyle(
+                  fontFamily: 'Gilroy',
+                  fontSize: 13,
+                  color: AppTheme.primaryColor2,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            'Best: ${dna.bestStreakDays} $bestUnit',
+            style: const TextStyle(
+              fontFamily: 'Gilroy',
+              fontSize: 11.5,
+              fontFeatures: [FontFeature.tabularFigures()],
+              color: Color(0xFFAAA2BF),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              for (var i = 0; i < dna.lastSevenDays.length; i++) ...[
+                if (i > 0) const SizedBox(width: 4),
+                Expanded(child: _DayTile(day: dna.lastSevenDays[i])),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DayTile extends StatelessWidget {
+  final ListeningDnaDay day;
+  const _DayTile({required this.day});
+
+  @override
+  Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(15),
-        color: Colors.white.withValues(alpha: 0.05),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+        borderRadius: BorderRadius.circular(10),
+        color: day.listened
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.white.withValues(alpha: 0.025),
+        border: Border.all(
+          color: day.isToday
+              ? ListeningDnaCard._pink.withValues(alpha: 0.85)
+              : Colors.white.withValues(alpha: 0.09),
+          width: day.isToday ? 1.2 : 0.75,
+        ),
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: day.listened
+                  ? ListeningDnaCard._pink
+                  : Colors.white.withValues(alpha: 0.14),
+            ),
+          ),
+          const SizedBox(height: 4),
           Text(
-            value,
-            style: const TextStyle(
+            day.label,
+            style: TextStyle(
               fontFamily: 'Unageo',
-              fontSize: 17,
+              fontSize: 9.5,
+              fontWeight: day.isToday ? FontWeight.w800 : FontWeight.w600,
+              color: day.isToday ? AppTheme.primaryColor1 : AppTheme.mutedColor,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DiscoveryPanel extends StatelessWidget {
+  final ListeningDna dna;
+  const _DiscoveryPanel({required this.dna});
+
+  @override
+  Widget build(BuildContext context) {
+    final firstLabel =
+        dna.firstPlays == 1 ? '1 first play' : '${dna.firstPlays} first plays';
+    final returningLabel = '${dna.returningPlays} returning';
+
+    return _SubPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          const Text(
+            'DISCOVERY RATIO',
+            style: TextStyle(
+              fontFamily: 'Unageo',
+              fontSize: 10.5,
               fontWeight: FontWeight.w700,
+              letterSpacing: 1.2,
+              color: AppTheme.mutedColor,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              SizedBox(
+                width: 68,
+                height: 68,
+                child: CustomPaint(
+                  key: const ValueKey('dna_discovery_ring'),
+                  painter: _DiscoveryRingPainter(
+                    ratio: dna.discoveryPercent / 100.0,
+                  ),
+                  child: Center(
+                    child: Text(
+                      '${dna.discoveryPercent}%',
+                      style: const TextStyle(
+                        fontFamily: 'Unageo',
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                        color: AppTheme.primaryColor1,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _LegendLine(
+                      dotColor: ListeningDnaCard._lavender,
+                      text: firstLabel,
+                    ),
+                    const SizedBox(height: 5),
+                    _LegendLine(
+                      dotColor: Colors.white.withValues(alpha: 0.28),
+                      text: returningLabel,
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      '${dna.totalPlays} plays · ${dna.distinctArtistCount} artists',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: 'Gilroy',
+                        fontSize: 10.5,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                        color: Color(0xFF9E96B4),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LegendLine extends StatelessWidget {
+  final Color dotColor;
+  final String text;
+  const _LegendLine({required this.dotColor, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(shape: BoxShape.circle, color: dotColor),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontFamily: 'Gilroy',
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
               fontFeatures: [FontFeature.tabularFigures()],
               color: AppTheme.primaryColor1,
             ),
           ),
-          const SizedBox(height: 1),
-          Text(
-            label,
+        ),
+      ],
+    );
+  }
+}
+
+class _DiscoveryRingPainter extends CustomPainter {
+  final double ratio;
+  const _DiscoveryRingPainter({required this.ratio});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const stroke = 6.5;
+    final rect = (Offset.zero & size).deflate(stroke / 2);
+
+    canvas.drawArc(
+      rect,
+      0,
+      math.pi * 2,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke
+        ..color = Colors.white.withValues(alpha: 0.14),
+    );
+
+    final sweep = math.pi * 2 * ratio.clamp(0.0, 1.0);
+    if (sweep > 0.01) {
+      canvas.drawArc(
+        rect,
+        -math.pi / 2,
+        sweep,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke
+          ..strokeCap = StrokeCap.round
+          ..color = ListeningDnaCard._lavender,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DiscoveryRingPainter oldDelegate) =>
+      oldDelegate.ratio != ratio;
+}
+
+class _SubPanel extends StatelessWidget {
+  final Widget child;
+  const _SubPanel({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        color: Colors.white.withValues(alpha: 0.055),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.11),
+          width: 0.85,
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _Footer extends StatelessWidget {
+  final ListeningDna dna;
+  const _Footer({required this.dna});
+
+  @override
+  Widget build(BuildContext context) {
+    final text = dna.isDemo
+        ? 'Showing sample history (${dna.totalPlays} plays · ${dna.distinctArtistCount} artists). Plays you start replace it locally — no account or backend.'
+        : 'Computed locally from ${dna.totalPlays} recorded plays. No account or backend history.';
+    return Row(
+      children: [
+        Icon(
+          dna.isDemo ? Icons.auto_awesome_rounded : Icons.lock_outline_rounded,
+          size: 13,
+          color: dna.isDemo ? ListeningDnaCard._lavender : AppTheme.mutedColor,
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            text,
             style: const TextStyle(
               fontFamily: 'Gilroy',
               fontSize: 11.5,
-              color: AppTheme.mutedColor,
+              height: 1.32,
+              color: Color(0xFFAFA8C4),
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

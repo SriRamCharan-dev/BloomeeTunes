@@ -7,6 +7,7 @@ import 'package:Bloomee/blocs/mini_player/mini_player_cubit.dart';
 import 'package:Bloomee/blocs/player_overlay/player_overlay_cubit.dart';
 import 'package:Bloomee/core/adapters/track_adapter.dart';
 import 'package:Bloomee/core/theme/afterglow_ui.dart';
+import 'package:Bloomee/core/theme/ambient_field.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/core/theme/liquid_surface.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
@@ -570,7 +571,12 @@ class _MobileControlsBodyState extends State<_MobileControlsBody> {
   double? _seekDrag;
   double _volume = 0.7;
   bool _muted = false;
+  Color _progressTint = AmbientPalette.eclipse.resolvedProgressTint;
+  String? _tintKey;
+  int _tintGen = 0;
+  VoidCallback? _cancelTint;
   StreamSubscription<double>? _volSub;
+  StreamSubscription<MediaItem?>? _mediaSub;
 
   @override
   void initState() {
@@ -584,10 +590,62 @@ class _MobileControlsBodyState extends State<_MobileControlsBody> {
         });
       }
     });
+    _resolveProgressTint(widget.musicPlayer.mediaItem.valueOrNull);
+    _mediaSub = widget.musicPlayer.mediaItem.listen(_resolveProgressTint);
+  }
+
+  Future<void> _resolveProgressTint(MediaItem? item) async {
+    final track = item == null
+        ? widget.musicPlayer.currentTrackInfo
+        : mediaItemToTrack(item);
+    final highUrl = track.thumbnail.urlHigh ?? track.thumbnail.url;
+    final lowUrl = track.thumbnail.urlLow ?? track.thumbnail.url;
+    final key = '$highUrl|$lowUrl';
+    if (key == _tintKey) return;
+    _tintKey = key;
+    _cancelTint?.call();
+    _cancelTint = null;
+
+    if (highUrl.isEmpty && lowUrl.isEmpty) {
+      final fallback = AmbientPalette.eclipse.resolvedProgressTint;
+      if (mounted && _progressTint != fallback) {
+        setState(() => _progressTint = fallback);
+      }
+      return;
+    }
+
+    final cached = AmbientPaletteCache.get(highUrl) ??
+        AmbientPaletteCache.get(lowUrl);
+    if (cached != null) {
+      final next = cached.resolvedProgressTint;
+      if (mounted && _progressTint != next) {
+        setState(() => _progressTint = next);
+      }
+      return;
+    }
+
+    final gen = ++_tintGen;
+    final palette = await AmbientPaletteCache.resolve(
+      highUrl,
+      fallbackUrl: lowUrl,
+      onCancelReady: (cancel) {
+        if (gen == _tintGen) _cancelTint = cancel;
+      },
+    );
+    if (!mounted || gen != _tintGen) return;
+    _cancelTint = null;
+    final next = palette.resolvedProgressTint;
+    if (_progressTint != next) {
+      setState(() => _progressTint = next);
+    }
   }
 
   @override
   void dispose() {
+    _tintGen++;
+    _cancelTint?.call();
+    _cancelTint = null;
+    _mediaSub?.cancel();
     _doubleTapLikedTrackId.dispose();
     _volSub?.cancel();
     super.dispose();
@@ -810,14 +868,26 @@ class _MobileControlsBodyState extends State<_MobileControlsBody> {
                         Duration(milliseconds: currentMs.round());
                     return Column(
                       children: [
-                        AfterglowRange(
-                          semanticLabel: 'Playback position',
-                          value: currentMs,
-                          max: maxMs,
-                          onChanged: (v) => setState(() => _seekDrag = v),
-                          onChangeEnd: (v) {
-                            setState(() => _seekDrag = null);
-                            player.seek(Duration(milliseconds: v.round()));
+                        TweenAnimationBuilder<Color?>(
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 650),
+                          curve: Curves.easeInOut,
+                          tween: ColorTween(end: _progressTint),
+                          builder: (context, tint, _) {
+                            return AfterglowRange(
+                              semanticLabel: 'Playback position',
+                              value: currentMs,
+                              max: maxMs,
+                              activeTrackColor: tint ?? _progressTint,
+                              expandThumbOnDrag: true,
+                              showOverlay: false,
+                              onChanged: (v) => setState(() => _seekDrag = v),
+                              onChangeEnd: (v) {
+                                setState(() => _seekDrag = null);
+                                player.seek(Duration(milliseconds: v.round()));
+                              },
+                            );
                           },
                         ),
                         Transform.translate(
@@ -829,14 +899,18 @@ class _MobileControlsBodyState extends State<_MobileControlsBody> {
                               children: [
                                 Text(
                                   afterglowClock(shownPos),
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontFamily: 'Gilroy',
                                     fontSize: 13.5,
-                                    fontWeight: FontWeight.w500,
-                                    fontFeatures: [
+                                    fontWeight: _seekDrag != null
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                    fontFeatures: const [
                                       FontFeature.tabularFigures()
                                     ],
-                                    color: AppTheme.primaryColor2,
+                                    color: _seekDrag != null
+                                        ? Colors.white
+                                        : AppTheme.primaryColor2,
                                   ),
                                 ),
                                 Text(

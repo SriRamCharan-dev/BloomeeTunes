@@ -13,13 +13,19 @@ import 'package:palette_generator/palette_generator.dart';
 class AmbientPalette {
   final Color glow;
   final Color spill;
+  final Color? progressTint;
 
-  const AmbientPalette({required this.glow, required this.spill});
+  const AmbientPalette({
+    required this.glow,
+    required this.spill,
+    this.progressTint,
+  });
 
   /// Default Eclipse Theory palette from Afterglow `src/App.tsx`.
   static const eclipse = AmbientPalette(
     glow: Color(0xFF88344F),
     spill: Color(0xFF462F78),
+    progressTint: Color(0xFFC98F9E),
   );
 
   /// Fallback jewel-tone palettes matching Afterglow's 6 track moods.
@@ -32,11 +38,29 @@ class AmbientPalette {
     AmbientPalette(glow: Color(0xFF853377), spill: Color(0xFF45348C)), // Ultraviolet
   ];
 
+  /// Single muted, legible color derived from the cover for the mobile
+  /// playback line progress fill.
+  Color get resolvedProgressTint => progressTint ?? tuneProgressTint(glow);
+
   static AmbientPalette lerp(AmbientPalette a, AmbientPalette b, double t) =>
       AmbientPalette(
         glow: Color.lerp(a.glow, b.glow, t)!,
         spill: Color.lerp(a.spill, b.spill, t)!,
+        progressTint:
+            Color.lerp(a.resolvedProgressTint, b.resolvedProgressTint, t),
       );
+
+  /// Tunes a cover swatch into a calm, muted accent readable on dark ambient
+  /// backgrounds. Greyscale covers stay soft neutral silver.
+  static Color tuneProgressTint(Color raw) {
+    final hsl = HSLColor.fromColor(raw);
+    if (hsl.saturation < 0.12) {
+      return const Color(0xFFD5D2DC);
+    }
+    final sat = (hsl.saturation * 0.62).clamp(0.24, 0.46);
+    final light = hsl.lightness.clamp(0.64, 0.74);
+    return hsl.withSaturation(sat).withLightness(light).toColor();
+  }
 
   /// Normalizes any artwork swatch into Afterglow's rich, deep jewel-tone
   /// range so bright/white covers never wash out the UI and dark covers never
@@ -150,7 +174,16 @@ class AmbientPaletteCache {
           ? AmbientPalette.tuneGlow(secondaryRaw, isSpill: true)
           : AmbientPalette.deriveSpill(glow);
 
-      final result = AmbientPalette(glow: glow, spill: spill);
+      final progressRaw = palette.mutedColor?.color ??
+          palette.lightMutedColor?.color ??
+          primaryRaw;
+      final progressTint = AmbientPalette.tuneProgressTint(progressRaw);
+
+      final result = AmbientPalette(
+        glow: glow,
+        spill: spill,
+        progressTint: progressTint,
+      );
       if (_cache.length > 64) {
         _cache.remove(_cache.keys.first);
       }

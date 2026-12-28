@@ -602,48 +602,110 @@ class _AfterglowSelectionPillRailState
   }
 }
 
-/// Exact Afterglow `Range` slider: `3px` white fill track over `#FFFFFF45`,
-/// `10px` crisp white circular thumb, `44px` comfortable touch target.
-class AfterglowRange extends StatelessWidget {
+/// Exact Afterglow `Range` slider: `3px` fill track over `#FFFFFF45`,
+/// crisp white circular thumb (`10px` at rest), `44px` touch target.
+///
+/// When [expandThumbOnDrag] is true, the handle grows to `16px` only while
+/// actively dragging; setting [showOverlay] to false removes the Material halo
+/// and floating value indicator.
+class AfterglowRange extends StatefulWidget {
   final double value;
   final double max;
+  final ValueChanged<double>? onChangeStart;
   final ValueChanged<double>? onChanged;
   final ValueChanged<double>? onChangeEnd;
   final String? semanticLabel;
+  final Color activeTrackColor;
+  final Color inactiveTrackColor;
+  final Color thumbColor;
+  final bool expandThumbOnDrag;
+  final bool showOverlay;
 
   const AfterglowRange({
     super.key,
     required this.value,
     required this.max,
+    this.onChangeStart,
     this.onChanged,
     this.onChangeEnd,
     this.semanticLabel,
+    this.activeTrackColor = Colors.white,
+    this.inactiveTrackColor = const Color(0x45FFFFFF),
+    this.thumbColor = Colors.white,
+    this.expandThumbOnDrag = false,
+    this.showOverlay = true,
   });
 
   @override
+  State<AfterglowRange> createState() => _AfterglowRangeState();
+}
+
+class _AfterglowRangeState extends State<AfterglowRange> {
+  static const double _restThumbRadius = 5.0;
+  static const double _dragThumbRadius = 8.0;
+  bool _dragging = false;
+
+  void _setDragging(bool next) {
+    if (_dragging == next || !mounted) return;
+    setState(() => _dragging = next);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final safeMax = max <= 0 ? 1.0 : max;
-    final safeVal = value.clamp(0.0, safeMax);
+    final safeMax = widget.max <= 0 ? 1.0 : widget.max;
+    final safeVal = widget.value.clamp(0.0, safeMax);
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final targetRadius = widget.expandThumbOnDrag && _dragging
+        ? _dragThumbRadius
+        : _restThumbRadius;
+
     return Semantics(
-      label: semanticLabel,
+      label: widget.semanticLabel,
       child: SizedBox(
         height: 44,
-        child: SliderTheme(
-          data: SliderThemeData(
-            trackHeight: 3,
-            activeTrackColor: Colors.white,
-            inactiveTrackColor: const Color(0x45FFFFFF),
-            thumbColor: Colors.white,
-            overlayColor: Colors.white.withValues(alpha: 0.12),
-            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-            overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
-            trackShape: const _EdgeToEdgeTrackShape(),
-          ),
-          child: Slider(
-            value: safeVal,
-            max: safeMax,
-            onChanged: onChanged,
-            onChangeEnd: onChangeEnd,
+        child: Listener(
+          onPointerUp: (_) => _setDragging(false),
+          onPointerCancel: (_) => _setDragging(false),
+          child: TweenAnimationBuilder<double>(
+            duration: reduce || !widget.expandThumbOnDrag
+                ? Duration.zero
+                : const Duration(milliseconds: 140),
+            curve: AfterglowMotion.easeGlass,
+            tween: Tween<double>(end: targetRadius),
+            builder: (context, thumbRadius, _) {
+              return SliderTheme(
+                data: SliderThemeData(
+                  trackHeight: 3,
+                  activeTrackColor: widget.activeTrackColor,
+                  inactiveTrackColor: widget.inactiveTrackColor,
+                  thumbColor: widget.thumbColor,
+                  overlayColor: widget.showOverlay
+                      ? Colors.white.withValues(alpha: 0.12)
+                      : Colors.transparent,
+                  thumbShape: RoundSliderThumbShape(
+                    enabledThumbRadius: thumbRadius,
+                  ),
+                  overlayShape: widget.showOverlay
+                      ? const RoundSliderOverlayShape(overlayRadius: 16)
+                      : SliderComponentShape.noOverlay,
+                  showValueIndicator: ShowValueIndicator.never,
+                  trackShape: const _EdgeToEdgeTrackShape(),
+                ),
+                child: Slider(
+                  value: safeVal,
+                  max: safeMax,
+                  onChangeStart: (v) {
+                    _setDragging(true);
+                    widget.onChangeStart?.call(v);
+                  },
+                  onChanged: widget.onChanged,
+                  onChangeEnd: (v) {
+                    _setDragging(false);
+                    widget.onChangeEnd?.call(v);
+                  },
+                ),
+              );
+            },
           ),
         ),
       ),

@@ -630,29 +630,76 @@ class PluginBootstrapService {
   }
 
   static Future<List<_HostedRepoEntry>> _fetchHostedEntries() async {
-    final response = await http
-        .get(Uri.parse(hostedRepositoriesUrl))
-        .timeout(const Duration(seconds: 15));
-    if (response.statusCode != 200) {
-      throw Exception('HTTP ${response.statusCode}');
+    const maxRetries = 2;
+    Object? lastError;
+    for (var attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        final response = await http
+            .get(Uri.parse(hostedRepositoriesUrl))
+            .timeout(const Duration(seconds: 35));
+        if (response.statusCode == 200) {
+          final json = jsonDecode(response.body) as Map<String, dynamic>;
+          final list = json['repositories'] as List<dynamic>?;
+          if (list == null) {
+            throw const FormatException('Missing "repositories" key');
+          }
+          return list
+              .map((e) => _HostedRepoEntry.fromJson(
+                  Map<String, dynamic>.from(e as Map)))
+              .where((e) => e.url.isNotEmpty)
+              .toList();
+        }
+        final retryableStatus =
+            response.statusCode == 429 || response.statusCode >= 500;
+        lastError = Exception('HTTP ${response.statusCode}');
+        if (!retryableStatus || attempt == maxRetries) {
+          throw lastError;
+        }
+      } on FormatException {
+        rethrow;
+      } catch (e) {
+        lastError = e;
+        final transient = e is TimeoutException ||
+            e is SocketException ||
+            e is http.ClientException;
+        if (!transient || attempt == maxRetries) {
+          rethrow;
+        }
+      }
+      await Future<void>.delayed(Duration(seconds: attempt + 1));
     }
-    final json = jsonDecode(response.body) as Map<String, dynamic>;
-    final list = json['repositories'] as List<dynamic>?;
-    if (list == null) throw const FormatException('Missing "repositories" key');
-    return list
-        .map((e) =>
-            _HostedRepoEntry.fromJson(Map<String, dynamic>.from(e as Map)))
-        .where((e) => e.url.isNotEmpty)
-        .toList();
+    throw lastError ?? Exception('Failed to fetch hosted repositories');
   }
 
   static Future<Uint8List> _downloadBytes(String url) async {
-    final response =
-        await http.get(Uri.parse(url)).timeout(const Duration(seconds: 45));
-    if (response.statusCode != 200) {
-      throw Exception('HTTP ${response.statusCode}');
+    const maxRetries = 1;
+    Object? lastError;
+    for (var attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        final response = await http
+            .get(Uri.parse(url))
+            .timeout(const Duration(seconds: 45));
+        if (response.statusCode == 200) {
+          return response.bodyBytes;
+        }
+        final retryableStatus =
+            response.statusCode == 429 || response.statusCode >= 500;
+        lastError = Exception('HTTP ${response.statusCode}');
+        if (!retryableStatus || attempt == maxRetries) {
+          throw lastError;
+        }
+      } catch (e) {
+        lastError = e;
+        final transient = e is TimeoutException ||
+            e is SocketException ||
+            e is http.ClientException;
+        if (!transient || attempt == maxRetries) {
+          rethrow;
+        }
+      }
+      await Future<void>.delayed(const Duration(seconds: 1));
     }
-    return response.bodyBytes;
+    throw lastError ?? Exception('Failed to download plugin');
   }
 
   static Future<List<PluginInfo>> _safeGetAvailable(

@@ -52,12 +52,20 @@ class _AfterglowSettingsTabState extends State<AfterglowSettingsTab> {
   bool _muted = false;
   double _lastNonZeroVol = 0.64;
   StreamSubscription<double>? _volSub;
-  late final Future<ListeningDna> _dnaFuture;
+  late Future<ListeningDna> _dnaFuture;
+
+  void _reloadDna() {
+    if (!mounted) return;
+    setState(() {
+      _dnaFuture = loadListeningDna();
+    });
+  }
 
   @override
   void initState() {
     super.initState();
     _dnaFuture = loadListeningDna();
+    ListeningDna.revision.addListener(_reloadDna);
     try {
       final player = context.read<BloomeePlayerCubit>().bloomeePlayer;
       _volume = player.engine.volume.clamp(0.0, 1.0);
@@ -79,6 +87,7 @@ class _AfterglowSettingsTabState extends State<AfterglowSettingsTab> {
 
   @override
   void dispose() {
+    ListeningDna.revision.removeListener(_reloadDna);
     _volSub?.cancel();
     super.dispose();
   }

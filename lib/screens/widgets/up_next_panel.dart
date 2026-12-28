@@ -4,7 +4,9 @@ import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/utils/artwork_glow_color.dart';
 import 'package:Bloomee/core/adapters/track_adapter.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
+import 'package:Bloomee/screens/widgets/tactile_queue_drag.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -737,11 +739,26 @@ class _DesktopSongList extends StatefulWidget {
   State<_DesktopSongList> createState() => _DesktopSongListState();
 }
 
-class _DesktopSongListState extends State<_DesktopSongList> {
+class _DesktopSongListState extends State<_DesktopSongList>
+    with SingleTickerProviderStateMixin {
   final ScrollController _scrollController = ScrollController();
+  final GlobalKey _listStackKey = GlobalKey(debugLabel: 'desktopQueueStack');
+  late final TactileQueueDragController _dragController =
+      TactileQueueDragController(vsync: this);
   String? _lastPlayingId;
   bool _hasPositionedCurrentSong = false;
   static const double _itemHeight = 70.0;
+  static const double _topPadding = 6.0;
+  List<String> _currentRowIds = const [];
+  List<String> _dragRowIds = const [];
+  int _dragItemCount = 0;
+  int? _activeDragIndex;
+  double _grabOffsetY = _itemHeight * 0.5;
+  double _lastPointerLocalY = 0.0;
+  Offset? _pointerDownGlobal;
+  Offset? _latestPointerGlobal;
+  double _lastScrollOffset = 0.0;
+  bool _scrollJustMoved = false;
 
   /// Only the playing id matters to the list; metadata refreshes of the same
   /// song (duration, artwork) must not rebuild every visible row.
@@ -751,9 +768,118 @@ class _DesktopSongListState extends State<_DesktopSongList> {
       .distinct();
 
   @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScrollWhileDragging);
+  }
+
+  @override
   void dispose() {
+    _scrollController.removeListener(_onScrollWhileDragging);
+    _dragController.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _onScrollWhileDragging() {
+    final offset = _scrollController.hasClients ? _scrollController.offset : 0.0;
+    _scrollJustMoved = (offset - _lastScrollOffset).abs() > 0.5;
+    _lastScrollOffset = offset;
+    if (_dragController.isDragging) {
+      _updateDesktopDropSlot(_lastPointerLocalY);
+    }
+  }
+
+  void _updateDesktopDropSlot(double localPointerY) {
+    final stackBox =
+        _listStackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (stackBox == null || !stackBox.attached || !stackBox.hasSize) return;
+    final scrollOffset =
+        _scrollController.hasClients ? _scrollController.offset : 0.0;
+    final count = _dragItemCount;
+    if (count <= 0) return;
+    final proxyCenterY = (localPointerY - _grabOffsetY) + _itemHeight * 0.5;
+    final slot = computeDropSlot(
+      nonDraggedHeights: List<double>.filled(count - 1, _itemHeight),
+      draggedHeight: _itemHeight,
+      baseTop: _topPadding - scrollOffset,
+      proxyCenterY: proxyCenterY,
+    );
+    _dragController.updateDropTarget(
+      slot: slot.slot,
+      rect: Rect.fromLTWH(
+        6,
+        slot.top,
+        math.max(0.0, stackBox.size.width - 12),
+        _itemHeight,
+      ),
+    );
+  }
+
+  void _handleReorderStart(int index) {
+    _dragRowIds = List<String>.from(_currentRowIds);
+    _dragItemCount = _dragRowIds.length;
+    _activeDragIndex = index;
+    _scrollJustMoved = false;
+    final stackBox =
+        _listStackKey.currentContext?.findRenderObject() as RenderBox?;
+    final scrollOffset =
+        _scrollController.hasClients ? _scrollController.offset : 0.0;
+    _lastScrollOffset = scrollOffset;
+    final width = stackBox != null && stackBox.attached && stackBox.hasSize
+        ? math.max(0.0, stackBox.size.width - 12)
+        : 320.0;
+    final downPtr = _pointerDownGlobal;
+    final itemTop = _topPadding + index * _itemHeight - scrollOffset;
+    if (downPtr != null && stackBox != null && stackBox.attached) {
+      final downLocalY = stackBox.globalToLocal(downPtr).dy;
+      _grabOffsetY = (downLocalY - itemTop).clamp(0.0, _itemHeight);
+    } else {
+      _grabOffsetY = _itemHeight * 0.5;
+    }
+    final currentPtr = _latestPointerGlobal ?? downPtr;
+    if (currentPtr != null && stackBox != null && stackBox.attached) {
+      _lastPointerLocalY = stackBox.globalToLocal(currentPtr).dy;
+    } else {
+      _lastPointerLocalY = itemTop + _itemHeight * 0.5;
+    }
+    _dragController.startDrag(
+      index: index,
+      rowId: index >= 0 && index < _dragRowIds.length
+          ? _dragRowIds[index]
+          : null,
+      initialSlotRect: Rect.fromLTWH(6, itemTop, width, _itemHeight),
+      pointerGlobal: currentPtr,
+    );
+    _updateDesktopDropSlot(_lastPointerLocalY);
+  }
+
+  void _handlePointerMove(PointerMoveEvent event) {
+    _latestPointerGlobal = event.position;
+    if (!_dragController.isDragging || _activeDragIndex == null) return;
+    _dragController.updatePointer(event.position);
+    final stackBox =
+        _listStackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (stackBox == null || !stackBox.attached || !stackBox.hasSize) return;
+    _lastPointerLocalY = stackBox.globalToLocal(event.position).dy;
+    _updateDesktopDropSlot(_lastPointerLocalY);
+  }
+
+  void _handleReorderEnd(int insertIndex) {
+    final dragIdx = _activeDragIndex;
+    final draggedId = _dragController.draggedRowId;
+    _activeDragIndex = null;
+    if (dragIdx != null &&
+        draggedId != null &&
+        (insertIndex == dragIdx || insertIndex == dragIdx + 1)) {
+      _dragController.triggerSettle(draggedId);
+    }
+    _dragController.endDrag();
+  }
+
+  void _handlePointerCancel(PointerCancelEvent _) {
+    _activeDragIndex = null;
+    _dragController.endDrag();
   }
 
   void _scrollToCurrentSong(List<MediaItem> queue, String currentId) {
@@ -809,23 +935,87 @@ class _DesktopSongListState extends State<_DesktopSongList> {
               });
             }
 
-            final keys = _queueKeys(queue);
-            return ReorderableListView.builder(
-              scrollController: _scrollController,
-              padding: const EdgeInsets.fromLTRB(6, 6, 6, 12),
-              itemCount: queue.length,
-              itemExtent: _itemHeight,
-              onReorder: widget.playerCubit.bloomeePlayer.moveQueueItem,
-              buildDefaultDragHandles: false,
-              proxyDecorator: _queueProxyDecorator,
-              itemBuilder: (context, index) {
-                return _QueueItem(
-                  key: keys[index],
-                  mediaItem: queue[index],
-                  index: index,
-                  playerCubit: widget.playerCubit,
-                  isDesktop: true,
-                  isPlaying: queue[index].id == currentId,
+            final rowIds = _queueKeyStrings(queue);
+            _currentRowIds = rowIds;
+            final currentIndex = currentId == null
+                ? -1
+                : queue.indexWhere((item) => item.id == currentId);
+            return ValueListenableBuilder<bool>(
+              valueListenable: AfterglowPrefs.liquidQueueAnimations,
+              builder: (context, animateReorder, _) {
+                final liquidMotion = animateReorder &&
+                    !MediaQuery.disableAnimationsOf(context);
+                _dragController.setLiquidMotion(liquidMotion);
+                return Listener(
+                  onPointerDown: (e) {
+                    _pointerDownGlobal = e.position;
+                    _latestPointerGlobal = e.position;
+                    _dragController.recordPointerDown(e.position);
+                  },
+                  onPointerMove: _handlePointerMove,
+                  onPointerCancel: _handlePointerCancel,
+                  child: Stack(
+                    key: _listStackKey,
+                    clipBehavior: Clip.hardEdge,
+                    children: [
+                      TactileDropSlot(
+                        controller: _dragController,
+                        liquidMotion: liquidMotion,
+                        animatePosition: liquidMotion && !_scrollJustMoved,
+                        borderRadius: 12,
+                        horizontalInset: 0,
+                        verticalInset: 3,
+                        isPlaysNextSlot: (slot, dragIdx) {
+                          if (currentIndex < 0) return slot == 0;
+                          if (dragIdx == currentIndex) return false;
+                          return slot == currentIndex + 1;
+                        },
+                      ),
+                      ReorderableListView.builder(
+                        scrollController: _scrollController,
+                        padding: const EdgeInsets.fromLTRB(6, _topPadding, 6, 12),
+                        itemCount: queue.length,
+                        itemExtent: _itemHeight,
+                        onReorderStart: _handleReorderStart,
+                        onReorderEnd: _handleReorderEnd,
+                        onReorder: (oldIndex, newIndex) {
+                          final movedRowId = _dragController.draggedRowId ??
+                              (oldIndex >= 0 && oldIndex < rowIds.length
+                                  ? rowIds[oldIndex]
+                                  : null);
+                          widget.playerCubit.bloomeePlayer
+                              .moveQueueItem(oldIndex, newIndex);
+                          _dragController.triggerSettle(movedRowId);
+                        },
+                        buildDefaultDragHandles: false,
+                        proxyDecorator: (child, index, animation) =>
+                            buildTactileQueueProxy(
+                          child: child,
+                          animation: animation,
+                          controller: _dragController,
+                          liquidMotion: liquidMotion,
+                          borderRadius: 12,
+                        ),
+                        itemBuilder: (context, index) {
+                          final rowId = rowIds[index];
+                          return TactileSettleRipple(
+                            key: ValueKey(rowId),
+                            rowId: rowId,
+                            controller: _dragController,
+                            liquidMotion: liquidMotion,
+                            borderRadius: 12,
+                            child: _QueueItem(
+                              mediaItem: queue[index],
+                              index: index,
+                              playerCubit: widget.playerCubit,
+                              isDesktop: true,
+                              isPlaying: queue[index].id == currentId,
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
                 );
               },
             );
@@ -930,13 +1120,16 @@ class _SongListSliverState extends State<_SongListSliver> {
 /// Keys that survive reorders and removals: the track id plus which copy of
 /// it this is. Index-based keys remounted every row (and re-decoded every
 /// thumbnail) on each move.
-List<Key> _queueKeys(List<MediaItem> queue) {
+List<String> _queueKeyStrings(List<MediaItem> queue) {
   final seen = <String, int>{};
   return [
     for (final item in queue)
-      ValueKey(
-          '${item.id}#${seen.update(item.id, (n) => n + 1, ifAbsent: () => 0)}'),
+      '${item.id}#${seen.update(item.id, (n) => n + 1, ifAbsent: () => 0)}',
   ];
+}
+
+List<Key> _queueKeys(List<MediaItem> queue) {
+  return [for (final id in _queueKeyStrings(queue)) ValueKey(id)];
 }
 
 // Same raised surface as the theme's surfaceContainerHighest.
