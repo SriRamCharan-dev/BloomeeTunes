@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:Bloomee/blocs/timer/timer_bloc.dart';
 import 'package:Bloomee/screens/widgets/snackbar.dart';
 import 'package:flutter/material.dart';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
@@ -64,9 +65,22 @@ class _TimerViewState extends State<TimerView> {
       backgroundColor: Default_Theme.themeColor,
       appBar: AppBar(
         backgroundColor: Default_Theme.themeColor,
-        surfaceTintColor: Default_Theme.themeColor,
+        surfaceTintColor: Colors.transparent,
         foregroundColor: Default_Theme.primaryColor1,
         centerTitle: true,
+        leading: Padding(
+          padding: const EdgeInsets.only(left: 10),
+          child: Center(
+            child: AfterglowIconButton(
+              icon: Icons.arrow_back_rounded,
+              size: 40,
+              iconSize: 20,
+              glassPill: true,
+              tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ),
+        ),
         title: Text(
           l10n.timerTitle,
           style: const TextStyle(
@@ -115,41 +129,40 @@ class _TimerViewState extends State<TimerView> {
                         ),
                         Padding(
                           padding: const EdgeInsets.only(top: 20, bottom: 20),
-                          child: ElevatedButton(
-                            onPressed: () {
+                          child: AfterglowPressSurface(
+                            onTap: () {
                               context
                                   .read<TimerBloc>()
                                   .add(const TimerStopped());
                             },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Default_Theme.accentColor2,
+                            child: Container(
+                              decoration:
+                                  AppTheme.glassPill(radius: 999, active: true),
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 20, vertical: 8),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(25),
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                const Padding(
-                                  padding: EdgeInsets.only(right: 10),
-                                  child: Icon(
-                                    MingCute.stop_circle_fill,
-                                    color: Default_Theme.primaryColor2,
-                                    size: 40,
+                                  horizontal: 22, vertical: 10),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const Padding(
+                                    padding: EdgeInsets.only(right: 10),
+                                    child: Icon(
+                                      MingCute.stop_circle_fill,
+                                      color: Default_Theme.accentColor1,
+                                      size: 32,
+                                    ),
                                   ),
-                                ),
-                                Text(
-                                  l10n.timerStop,
-                                  style: const TextStyle(
-                                          color: Default_Theme.primaryColor2,
-                                          fontSize: 20,
-                                          fontWeight: FontWeight.bold)
-                                      .merge(Default_Theme.secondoryTextStyle),
-                                ),
-                              ],
+                                  Text(
+                                    l10n.timerStop,
+                                    style: const TextStyle(
+                                            color: Default_Theme.primaryColor1,
+                                            fontFamily: 'Unageo',
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.w700)
+                                        .merge(Default_Theme.secondoryTextStyle),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),

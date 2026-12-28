@@ -2,147 +2,94 @@
 
 <img src="./assets/docs/bloomeetunes_new_banner.png" alt="BloomeeTunes Banner" width="100%">
 
-# 🌸 Bloomee 
+# 🌸 Bloomee — Afterglow Personal Edition
 
-**A unified local and plugin-first streaming music player built with Flutter & Rust.**
+**A liquid-glass, local-first & plugin-powered music player built with Flutter & Rust.**
 
-<p align="center"><img src=https://img.shields.io/sourceforge/dt/bloomee?style=for-the-badge&logoSize=auto&label=DOWNLOADS(SF)
- /> <a href="https://github.com/HemantKArya/BloomeeTunes/releases/latest"><img alt="GitHub Downloads (all assets, all releases)" src="https://img.shields.io/github/downloads/HemantKArya/BloomeeTunes/total?style=for-the-badge&label=DOWNLOADS(GH)" >
-<img alt="GitHub Release" src="https://img.shields.io/github/v/release/HemantKArya/BloomeeTunes?display_name=release&style=for-the-badge&color=f01d7c" ></a>
-<img alt="GitHub License" src="https://img.shields.io/github/license/HemantKArya/BloomeeTunes?style=for-the-badge&color=1881cc" > <img alt="GitHub Actions Workflow Status" src="https://img.shields.io/github/actions/workflow/status/HemantKArya/BloomeeTunes/checkout.yml?style=for-the-badge" > <br><img src=https://img.shields.io/badge/Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white > <img src=https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white /> <img src="https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black"/>
+<p align="center">
+  <img alt="Version" src="https://img.shields.io/badge/version-3.2.0--personal.12%20(2012)-ffb2be?style=for-the-badge" />
+  <img alt="Platform" src="https://img.shields.io/badge/Android-ARM64-3DDC84?style=for-the-badge&logo=android&logoColor=white" />
+  <img alt="Windows" src="https://img.shields.io/badge/Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" />
+  <img alt="Linux" src="https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black" />
+  <img alt="License" src="https://img.shields.io/github/license/SriRamCharan-dev/BloomeeTunes?style=for-the-badge&color=1881cc" />
 </p>
 
+Personal fork of **[HemantKArya/BloomeeTunes](https://github.com/HemantKArya/BloomeeTunes)** (`ls.bloomee.musicplayer.personal`) redesigned around the **Afterglow Liquid Glass** experience, fluid physics-driven transitions, HD artwork everywhere, local-first listening intelligence, and OnePlus Buds Pro 3 auto-switching.
 
-<a href="https://trendshift.io/repositories/11533" target="_blank"><img src="https://trendshift.io/api/badge/repositories/11533" alt="Bloomee on Trendshift" width="250" height="55"/></a>
-
- **Bloomee** is an experimental, open-source music player designed to give you absolute freedom over your audio. Seamlessly mix your **local device music** with an infinite universe of streams powered by a secure, **Rust-backed plugin system**. No ads, no interruptions—just your tunes, your way. 🌼🎵
-
-**[🌐 Website](https://tunes.bloomeex.org)** · **[📥 Download](https://github.com/HemantKArya/BloomeeTunes/releases/latest)** · **[🌸 More from Bloomeex](https://bloomeex.org)**
+**[Upstream Releases](https://github.com/HemantKArya/BloomeeTunes/releases/latest)** · **[Upstream Website](https://tunes.bloomeex.org)** · **[This Fork](https://github.com/SriRamCharan-dev/BloomeeTunes)**
 
 </div>
 
-<div align="center">
-  <p float="left">
-    <img src="./assets/docs/playlistview.png" width="48%" />
-    <img src="./assets/docs/artistview.png" width="48%" />
-  </p>
-  <p float="left">
-    <img src="./assets/docs/playerview.png" width="48%" />
-    <img src="./assets/docs/lyricsview1.png" width="48%" />
-<img src="./assets/docs/banner2BloomeScrnShot.png" width="90%"/>
-  </p>
-</div>
-
----
-> ⚠️ **SECURITY WARNING: BEWARE OF FAKE WEBSITES!** ⚠️    
-> Due to the app's popularity, several unofficial websites claim to be the "official" Bloomee site. The ONLY official websites maintained by me are:
-> 
-> - https://tunes.bloomeex.org
-> - https://hemantkarya.github.io/BloomeeTunes/
->
-> These two URLs are the only official and safe sites for Bloomee. Do not trust other websites claiming to be official — unofficial sites may distribute modified APKs or malware. I am **not responsible** for any damage, privacy loss, or issues caused by downloading the app from third-party sources.
 ---
 
-## 🚀 Features & Roadmap
+## ✨ What's New in the Afterglow Personal Edition (`3.2.0-personal.12`)
 
-- [x] 🚫 **Ad-Free Experience:** Zero interruptions, just pure music.
-- [x] 🦀 **Plugins system:** Secure, auto-updating `.bex` plugin system for endless music sources.
-- [x] 📂 **Local Music:** Play your local offline music seamlessly alongside online streams.
-- [x] 🎤 **Karaoke-Style Lyrics:** Time-synced lyrics with manual offset adjustment.
-- [x] 🎛️ **Audio Equalizer:** Built-in Equalizer and customizable Crossfade transitions.
-- [x] 🔄 **Smart Replace:** Auto-recovery finds working streams if a playlist track goes dead.
-- [x] 📊 **Last.fm Scrobbling:** Automatically log your listening history (includes offline caching).
-- [x] 🎮 **Discord Rich Presence:** Show off your current tunes on your Discord profile.
-- [x] 🌍 **Global Charts:** Daily updated charts from installed plugins.
-- [x] 🖥️ **Cross-Platform:** Native media controls and shortcuts for Windows, Linux, and Android.
-- [x] 💾 **Backup & Restore:** Easily export/import your library and settings via JSON or M3U.
-- [x] 🤖 **AI-Based Recommendations:** Get smarter song suggestions (Last.fm/Plugin Based).
-- [x] 🆎 **Multi-Language Support:** Localized app interface for global users *(Implementing more languages..)*
+### 🫧 Afterglow Liquid Glass UI & Fluid Motion
+- **5-Tab Shell:** Clean `Home (Listen Now)`, `Explore`, `Library` (`Playlists` / `Local` / `Offline`), `Search`, and unified `Settings` (all player, audio, plugin, offline, local music, notification, backup, and app preferences consolidated cleanly under Settings).
+- **Custom Optical Glass Shader:** `shaders/liquid.frag` refractive diffusion with chromatic lavender/rose lens rim, directional highlights, and subtle touch-point light bloom on persistent chrome (`LiquidDock` and `MiniPlayerWidget`).
+- **Full-Luminosity Ambient Lighting:** Dynamic `(glow, spill)` radial gradients (`AmbientField`) extracted from cover art across **Now Playing**, **Home**, **Albums**, **Online Playlists**, **Artists**, **Charts**, and **Library Playlists** — no opaque dark slabs or dead grey panels.
+- **Fluid Transitions Everywhere:**
+  - **Fast Directional Tab Switching:** `ShellBranchContainer` clears outgoing tabs in ~`94ms` (eliminating Search-over-Library linger) while keeping scroll and navigation state preserved.
+  - **Unified Minimize Morph:** `PlayerOverlayWrapper` smoothly compacts the entire Now Playing sheet into the mini-player pill as one continuous rounded glass card — staying solid until landing in the dock, with swipe-down drag continuity.
+  - **iOS 26-Style Liquid Bubble Up Next Reveal:** `LiquidBubbleReveal` blooms the queue directly from the top-right circular button with soft droplet overshoot, asymmetric corner rounding, and zero leftover outer border once settled.
+  - **App-Wide Liquid Press Feedback:** Global ripple-free `AppTheme` (`NoSplash.splashFactory`), rose-petal obsidian glass theme, and `AfterglowPressSurface` / `AfterglowIconButton` across screens and sheets.
+  - **5-Bar Wave Icon & Cold-Launch Intro:** Matching adaptive/legacy Android launcher icons and a `1.5s` obsidian-and-chromatic-ribbon 5-bar cold-launch intro.
 
----
-## 🌍 Language Support
+### 🖼️ HD Artwork Everywhere
+- Shared [`lib/utils/artwork_url.dart`](lib/utils/artwork_url.dart) upgrades low-resolution CDN thumbnail URLs automatically (with safe fallback chains inside `LoadImageCached`):
+  - **JioSaavn (`saavncdn.com`):** `50x50` / `150x150` / `250x250` → `500x500`
+  - **YouTube Music (`googleusercontent.com` / `ggpht.com`):** `=w120-h120` / `=w544-h544` / `=s120` → `=w1200-h1200` / `=s1200`
+  - **Spotify (`scdn.co`):** `4851` / `1e02` → `b273` (`640px`)
+  - **Apple Music (`mzstatic.com`):** → `1200x1200` · **Deezer (`dzcdn.net`):** → `1000x1000` · **SoundCloud (`sndcdn.com`):** → `t500x500`
+  - **YouTube (`i.ytimg.com`):** upgrades speculatively to `maxresdefault.jpg` inside `LoadImageCached` with automatic fallback to the original URL
+- `trackToMediaItem` now sends upgraded `urlHigh` to Android's `MediaItem.artUri` (sharp **Lock Screen** and **Notification Center** art), and `mediaItemToTrack` preserves `urlHigh` / `urlLow` through round-trips.
+- `LoadImageCached` uses `FilterQuality.medium` and defaults unsized decodes to `1080px` (clamped `120..1600`).
 
-| Language | Native Name | Status |
-|----------|------------|--------|
-| 🇮🇳 Hindi | हिन्दी | ✅ Complete |
-| 🇺🇸 English | English | ✅ Complete |
-| 🇰🇷 Korean | 한국어 | ✅ Complete |
-| 🇩🇪 German | Deutsch | ✅ Complete |
-| 🇪🇸 Spanish | Español | ✅ Complete |
-| 🇯🇵 Japanese | 日本語 | ✅ Complete |
-| 🇨🇳 Chinese | 中文 | ✅ Complete |
-| 🇫🇷 French | Français | ✅ Complete |
-| 🇵🇹 Portuguese | Português | ✅ Complete |
-| 🇹🇷 Turkish | Türkçe | ✅ Complete |
-
-> 🟢 All translations are fully completed and maintained, Still if you feel any language needs more thought then please feel free to open the issue.
----
-
-<h2 align="center">📥 Download & Install</h2>
-
-<h4 align="center">Available for Android, Windows & Linux (Dev) 😍</h4>
-
-<p align="center">
-  <a href="https://github.com/HemantKArya/BloomeeTunes/releases/latest">
-    <img src="https://img.shields.io/badge/GitHub_Releases-100000?style=for-the-badge&logo=github&logoColor=white" height="40"/>
-  </a>
-  &nbsp;
-  <a href="https://sourceforge.net/projects/bloomee/files/latest/download">
-    <img alt="Download BloomeeTunes" src="https://a.fsdn.com/con/app/sf-download-button" height="40">
-  </a>
-</p>
-<p align="center">
-  <a href="https://apt.izzysoft.de/fdroid/index/apk/ls.bloomee.musicplayer">
-    <img alt="izzyondroid" src="https://gitlab.com/IzzyOnDroid/repo/-/raw/master/assets/IzzyOnDroidButtonGreyBorder.svg" height="45"/>
-  </a>
-</p>
+### 🎧 Discovery, Gestures & Personal Features
+- **Unlimited Cross-App Discovery Swiping:** Horizontal cover swipes and Next connect to radio, charts, and home sections across loaded plugins with session deduplication (`DiscoveryQueueService`).
+- **Natural Cover Gestures:** Double-tap cover to like (glowing heart + sparkle burst) and swipe up on cover to open live synced lyrics.
+- **Refined Local Recommendations:** Time-of-day circular cosine affinity (`Morning Mix` / `Afternoon Flow` / `Evening Vibes` / `Late Night`), weekday/weekend match, persisted fast-skip negative feedback (`SkipFeedbackStore`), and exploration mode.
+- **Listening DNA Card:** 100% local on-device summary in Settings showing top time-of-day mood, favorite artists, streaks, and discovery ratio.
+- **Auto-Switch OnePlus Buds Pro 3 Profile:** Zero-permission Bluetooth audio output detection via Android `AudioDeviceCallback` that switches your chosen EQ/audio profile on connect and restores the previous state on disconnect.
+- **Opt-In Android Playback Island:** Floating playback pill support (`PlaybackIsland.kt`).
 
 ---
 
-## 💖 Support the Development
+## 🧩 Core Upstream Bloomee Features
 
-Bloomee is a passion project. I spend countless hours building, refining, and fixing bugs to give everyone a premium, ad-free music experience. If you love the app and want to see it grow, consider supporting my work! 
-
-Every contribution, big or small, keeps the music playing. ☕🎶
-
-<p align="center">
-  <a href="https://liberapay.com/hemantkarya/donate">
-    <img alt="Donate using Liberapay" src="https://liberapay.com/assets/widgets/donate.svg">
-  </a>
-</p>
-<p align="center">
-  <img src="https://img.shields.io/liberapay/receives/hemantkarya?style=for-the-badge"> 
-  <img src="https://img.shields.io/liberapay/patrons/hemantkarya?style=for-the-badge">
-</p>
+- **Ad-Free Playback:** Zero interruptions, pure music.
+- **Rust-Backed `.bex` Plugin System:** Extensible, auto-updating music sources alongside seamless local music playback.
+- **Time-Synced Lyrics:** Karaoke-style lyrics with manual timing offset adjustment.
+- **Audio Equalizer & Crossfade:** Built-in equalizer, device processing toggle, and crossfade transitions.
+- **Smart Replace & Playback Recovery:** Automatic stream recovery for dead links and stalled playback.
+- **Last.fm Scrobbling & Discord Rich Presence:** Listening history logging and live status integration.
+- **Backup & Restore:** Library and settings export/import via JSON or M3U.
+- **Multi-Language Support:** English, Hindi, Korean, German, Spanish, Japanese, Chinese, French, Portuguese, and Turkish.
 
 ---
 
-## 🤝 Contribute to Bloomee
+## 🛠️ Building & Testing
 
-**Every note counts!** Whether you're a seasoned developer or a beginner (I am relatively new to Flutter myself!), your pull requests, bug reports, and feature suggestions are highly appreciated. 
+```bash
+# Run unit & widget tests
+flutter test --no-pub
 
-Contributing to Bloomee is a great way to learn **Flutter, clean architecture, and BLoC patterns** in a real-world codebase.
+# Run static analysis on modified code
+flutter analyze --no-pub
 
-1. **Discuss:** Open an Issue first to discuss your idea.
-2. **Fork & Clone:** Fork the `main` branch.
-3. **Branch & Build:** Create your feature branch.
-4. **Pull Request:** Submit a PR and let your code join the Bloomee symphony!
+# Build signed personal ARM64 APK (requires gitignored android/key.properties & android/app/bloomee.jks)
+flutter build apk --release --no-pub --split-per-abi \
+  --target-platform android-arm64 \
+  --build-name 3.2.0-personal.12 \
+  --build-number 12
+```
 
-*Please read our [CONTRIBUTING.md](CONTRIBUTING.md) for detailed guidelines.*
+> **Note:** Signing credentials (`android/key.properties` and `android/app/bloomee.jks`) are gitignored and must remain local.
 
 ---
 
-## 📫 Get in Touch
+## 🙏 Credits & Upstream
 
-Have questions, feedback, or just want to say hi? Connect with me here:
+BloomeeTunes was originally created by **[HemantKArya](https://github.com/HemantKArya/BloomeeTunes)**.
 
-<div align="center">
-
-<a href="https://www.linkedin.com/in/iamhemantindia/"><img src="https://img.shields.io/badge/LinkedIn-0077B5?style=for-the-badge&logo=linkedin&logoColor=white"/></a>
-<a href="https://x.com/iamhemantindia/"><img src="https://img.shields.io/badge/X-000000?style=for-the-badge&logo=x&logoColor=white"/></a>
-<a href="https://instagram.com/iamhemantindia/"><img src="https://img.shields.io/badge/Instagram-E4405F?style=for-the-badge&logo=instagram&logoColor=white"/></a>
-<a href="mailto:iamhemantindia@protonmail.com"><img src="https://img.shields.io/badge/ProtonMail-6D4AFF?style=for-the-badge&logo=protonmail&logoColor=white"/></a>
-
-</div>
-
-<p align="center"><i>Made with ❤️</i></p>
+> ⚠️ **Security Note:** The official upstream websites are `https://tunes.bloomeex.org` and `https://hemantkarya.github.io/BloomeeTunes/`. Be cautious of third-party websites distributing unofficial APKs.

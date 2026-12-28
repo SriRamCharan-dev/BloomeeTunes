@@ -1,3 +1,4 @@
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/liquid_surface.dart';
 import 'dart:async';
 import 'dart:developer';
@@ -88,6 +89,8 @@ Future<void> bootstrapApp({void Function(String)? onStage}) async {
     final settingsDao = SettingsDAO(DBProvider.db);
     LiquidSurface.reduceTransparency.value =
         await settingsDao.getSettingBool(LiquidSurface.preferenceKey) ?? false;
+    AfterglowPrefs.liquidQueueAnimations.value =
+        await settingsDao.getSettingBool(AfterglowPrefs.liquidQueueKey) ?? true;
     await OnboardingService.checkAndCacheDone(settingsDao);
     await PluginBootstrapService.checkAndCacheDone(settingsDao);
   } catch (e) {

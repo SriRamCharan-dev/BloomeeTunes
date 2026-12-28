@@ -4,6 +4,7 @@ import 'package:Bloomee/blocs/lyrics/lyrics_cubit.dart';
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/blocs/mini_player/mini_player_cubit.dart';
 import 'package:Bloomee/core/adapters/track_adapter.dart';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
 import 'package:Bloomee/screens/screen/player_views/lyrics_search.dart';
@@ -122,7 +123,7 @@ class _FullscreenLyricsViewState extends State<FullscreenLyricsView> {
     final loaded = state is LyricsLoaded && state.track.id == track.id;
     final action = await showModalBottomSheet<_LyricsAction>(
       context: context,
-      backgroundColor: const Color(0xFF14151A),
+      backgroundColor: const Color(0xF0120E18),
       showDragHandle: true,
       useSafeArea: true,
       isScrollControlled: true,
@@ -229,20 +230,29 @@ class _FullscreenLyricsViewState extends State<FullscreenLyricsView> {
                           : AppBar(
                               backgroundColor: Colors.transparent,
                               surfaceTintColor: Colors.transparent,
-                              leading: IconButton(
-                                tooltip: MaterialLocalizations.of(context)
-                                    .backButtonTooltip,
-                                onPressed: _saving ? null : _back,
-                                icon: const Icon(
-                                    Icons.keyboard_arrow_down_rounded,
-                                    size: 30),
+                              leading: Padding(
+                                padding: const EdgeInsets.only(left: 10),
+                                child: Center(
+                                  child: AfterglowIconButton(
+                                    icon: Icons.keyboard_arrow_down_rounded,
+                                    size: 40,
+                                    iconSize: 26,
+                                    glassPill: true,
+                                    tooltip: MaterialLocalizations.of(context)
+                                        .backButtonTooltip,
+                                    onPressed: _saving ? null : _back,
+                                  ),
+                                ),
                               ),
                               title:
                                   _LyricsTrackHeader(title: l10n.lyricsTitle),
                               actions: [
-                                IconButton(
+                                AfterglowIconButton(
+                                  icon: Icons.fullscreen_rounded,
+                                  size: 40,
+                                  iconSize: 20,
+                                  glassPill: true,
                                   tooltip: l10n.lyricsEnterFullscreen,
-                                  icon: const Icon(Icons.fullscreen_rounded),
                                   onPressed: () {
                                     _queueController.collapse();
                                     setState(() {
@@ -251,9 +261,14 @@ class _FullscreenLyricsViewState extends State<FullscreenLyricsView> {
                                     });
                                   },
                                 ),
-                                IconButton(
+                                const SizedBox(width: 6),
+                                AfterglowIconButton(
+                                  icon: Icons.queue_music_rounded,
+                                  size: 40,
+                                  iconSize: 20,
+                                  glassPill: true,
+                                  active: _queueOpen,
                                   tooltip: l10n.upNextTitle,
-                                  icon: const Icon(Icons.queue_music_rounded),
                                   onPressed: () {
                                     if (desktop) {
                                       setState(() => _queueOpen = !_queueOpen);

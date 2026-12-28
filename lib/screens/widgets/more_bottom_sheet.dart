@@ -11,6 +11,7 @@ import 'package:Bloomee/blocs/library/cubit/library_items_cubit.dart';
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/core/constants/route_paths.dart';
 import 'package:Bloomee/core/models/exported.dart';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
 import 'package:Bloomee/screens/widgets/snackbar.dart';
@@ -102,14 +103,13 @@ class _TrackOptionsBottomSheet extends StatelessWidget {
         constraints: BoxConstraints(
           maxHeight: maxHeight,
         ),
-        // An opaque surface instead of a BackdropFilter: the blur was hidden
-        // behind a 96% fill yet re-ran every frame of the open/drag animation.
+        // Frosted obsidian-glass surface (no BackdropFilter to keep open/drag 120fps).
         child: Material(
-          color: Default_Theme.themeColor,
+          color: const Color(0xF2120E18),
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.05)),
+            borderRadius: BorderRadius.circular(28),
+            side: const BorderSide(color: Color(0x2BFFFFFF), width: 0.9),
           ),
           child: Column(
             // FIX: Ensure it only takes needed height so top taps can dismiss
@@ -353,14 +353,14 @@ class _Header extends StatelessWidget {
               ),
             ),
           ),
-          IconButton(
+          AfterglowIconButton(
             onPressed: onClose,
-            icon: Icon(Icons.close_rounded,
-                color: cs.onSurface.withValues(alpha: 0.72)),
+            icon: Icons.close_rounded,
+            size: 36,
+            iconSize: 18,
+            glassPill: true,
+            color: cs.onSurface.withValues(alpha: 0.85),
             tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-            visualDensity: VisualDensity.compact,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
           ),
         ],
       ),
@@ -405,30 +405,27 @@ class _ActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-
-    return Material(
-      color: cs.surfaceContainerHighest.withValues(alpha: 0.30),
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => onTap(context),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 18, color: accent),
-              const SizedBox(width: 8),
-              Text(
-                label,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.2,
-                    ),
-              ),
-            ],
-          ),
+    return AfterglowPressSurface(
+      borderRadius: BorderRadius.circular(18),
+      pressScale: 0.94,
+      onTap: () => onTap(context),
+      child: Container(
+        decoration: AppTheme.glassPill(radius: 18),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 18, color: accent),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontFamily: 'Unageo',
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.2,
+                  ),
+            ),
+          ],
         ),
       ),
     );
@@ -458,44 +455,46 @@ class _CompactTile extends StatelessWidget {
     final effectiveTitleColor =
         titleColor ?? cs.onSurface.withValues(alpha: 0.90);
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: () => onTap(context),
-        borderRadius: BorderRadius.circular(14),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-          child: Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: effectiveIconColor.withValues(alpha: 0.10),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(icon, size: 18, color: effectiveIconColor),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: effectiveTitleColor,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.2,
-                      ),
+    return AfterglowPressSurface(
+      borderRadius: BorderRadius.circular(14),
+      pressScale: 0.975,
+      onTap: () => onTap(context),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        child: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: effectiveIconColor.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.10),
+                  width: 0.8,
                 ),
               ),
-              Icon(
-                Icons.chevron_right_rounded,
-                size: 18,
-                color: cs.onSurface.withValues(alpha: 0.22),
+              child: Icon(icon, size: 18, color: effectiveIconColor),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: effectiveTitleColor,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.2,
+                    ),
               ),
-            ],
-          ),
+            ),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 18,
+              color: cs.onSurface.withValues(alpha: 0.28),
+            ),
+          ],
         ),
       ),
     );

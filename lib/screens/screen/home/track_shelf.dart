@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/core/models/exported.dart';
 import 'package:Bloomee/core/models/media_playlist_model.dart';
+import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/screens/screen/home/home_layout.dart';
 import 'package:Bloomee/screens/widgets/more_bottom_sheet.dart';
 import 'package:Bloomee/screens/widgets/song_tile.dart';
@@ -23,6 +24,7 @@ class HomeTrackShelf extends StatefulWidget {
 
   /// Tapping the label, e.g. to open the full history.
   final VoidCallback? onLabelTap;
+  final String? eyebrow;
   final int rows;
 
   const HomeTrackShelf({
@@ -32,6 +34,7 @@ class HomeTrackShelf extends StatefulWidget {
     required this.metrics,
     required this.queueTitle,
     this.onLabelTap,
+    this.eyebrow,
     this.rows = 3,
   });
 
@@ -59,48 +62,89 @@ class _HomeTrackShelfState extends State<HomeTrackShelf> {
 
     return Column(
       children: [
-        Row(children: [
-          Expanded(
-              child: InkWell(
-                  onTap: widget.onLabelTap,
-                  child: Padding(
-                    padding:
-                        const EdgeInsetsDirectional.only(start: 20, bottom: 8),
-                    child: Row(children: [
-                      Flexible(
-                          child: Text(widget.label,
-                              style: HomeSectionTitle.style,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis)),
-                      if (widget.onLabelTap != null)
-                        const Icon(Icons.chevron_right_rounded,
-                            color: Colors.white54),
-                    ]),
-                  ))),
-          if (HomeMetrics.showsScrollButtons)
-            Align(
-              alignment: Alignment.centerRight,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    icon: const Icon(MingCute.left_line),
-                    onPressed: () =>
-                        scrollShelf(_controller, -1, step: columnWidth),
-                  ),
-                  IconButton(
-                    icon: const Icon(MingCute.right_line),
-                    onPressed: () =>
-                        scrollShelf(_controller, 1, step: columnWidth),
-                  ),
-                ],
+        Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(20, 0, 14, 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.eyebrow != null) ...[
+                      Text(
+                        widget.eyebrow!,
+                        style: const TextStyle(
+                          fontFamily: 'Unageo',
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.5,
+                          color: AppTheme.accentColor1,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                    ],
+                    Text(
+                      widget.label,
+                      style: HomeSectionTitle.style,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
               ),
-            ),
-        ]),
+              if (widget.onLabelTap != null)
+                GestureDetector(
+                  onTap: widget.onLabelTap,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 7),
+                    decoration: AppTheme.glassPill(radius: 999),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'See all',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontFamily: 'Unageo',
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        SizedBox(width: 4),
+                        Icon(
+                          Icons.arrow_forward_rounded,
+                          size: 14,
+                          color: Colors.white,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (HomeMetrics.showsScrollButtons)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(MingCute.left_line),
+                      onPressed: () =>
+                          scrollShelf(_controller, -1, step: columnWidth),
+                    ),
+                    IconButton(
+                      icon: const Icon(MingCute.right_line),
+                      onPressed: () =>
+                          scrollShelf(_controller, 1, step: columnWidth),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
         SizedBox(
           height:
               HomeTrackShelf.rowHeight * math.min(widget.rows, tracks.length) +
-                  6,
+                  16,
           child: StreamBuilder<audio.MediaItem?>(
             stream: player.mediaItem,
             initialData: player.mediaItem.valueOrNull,
@@ -108,7 +152,7 @@ class _HomeTrackShelfState extends State<HomeTrackShelf> {
               final playingId = snapshot.data?.id;
               return ListView.builder(
                 controller: _controller,
-                padding: const EdgeInsetsDirectional.only(start: 6, end: 12),
+                padding: const EdgeInsetsDirectional.only(start: 14, end: 14),
                 scrollDirection: Axis.horizontal,
                 physics: _ColumnSnapPhysics(extent: columnWidth),
                 itemExtent: columnWidth,
@@ -116,21 +160,38 @@ class _HomeTrackShelfState extends State<HomeTrackShelf> {
                 itemBuilder: (context, column) {
                   final start = column * widget.rows;
                   final end = math.min(start + widget.rows, tracks.length);
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (var i = start; i < end; i++)
-                        SongCardWidget(
-                          key: ValueKey('${tracks[i].id}#$i'),
-                          song: tracks[i],
-                          isCurrentTrack: tracks[i].id == playingId,
-                          onTap: () => _play(context, i),
-                          onOptionsTap: () => showMoreBottomSheet(
-                              context, tracks[i],
-                              showSinglePlay: true),
-                        ),
-                    ],
+                  return Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 10),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 3),
+                      decoration: AppTheme.panel(19),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (var i = start; i < end; i++) ...[
+                            if (i > start)
+                              Divider(
+                                height: 1,
+                                thickness: 0.7,
+                                indent: 10,
+                                endIndent: 10,
+                                color: Colors.white.withValues(alpha: 0.08),
+                              ),
+                            SongCardWidget(
+                              key: ValueKey('${tracks[i].id}#$i'),
+                              song: tracks[i],
+                              isCurrentTrack: tracks[i].id == playingId,
+                              onTap: () => _play(context, i),
+                              onOptionsTap: () => showMoreBottomSheet(
+                                  context, tracks[i],
+                                  showSinglePlay: true),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   );
                 },
               );

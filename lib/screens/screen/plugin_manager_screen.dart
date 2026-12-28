@@ -1,5 +1,6 @@
 // ignore_for_file: public_member_api_docs, sort_constructors_first
 import 'package:Bloomee/core/di/service_locator.dart';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/plugins/blocs/plugin/plugin_bloc.dart';
 import 'package:Bloomee/plugins/blocs/plugin/plugin_event.dart';
@@ -138,9 +139,12 @@ class _PluginManagerScreenState extends State<PluginManagerScreen> {
       leading: Padding(
         padding: const EdgeInsets.only(left: 12.0),
         child: Center(
-          child: IconButton(
-            icon: const Icon(Icons.arrow_back_rounded,
-                color: Default_Theme.primaryColor1, size: 24),
+          child: AfterglowIconButton(
+            icon: Icons.arrow_back_rounded,
+            size: 40,
+            iconSize: 20,
+            glassPill: true,
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
             onPressed: () => Navigator.pop(context),
           ),
         ),

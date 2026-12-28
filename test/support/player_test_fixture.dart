@@ -24,6 +24,12 @@ class TestPlayerEngine implements PlayerEngine {
   @override
   Stream<EngineState> get stateStream => Stream.value(EngineState.ready);
   @override
+  bool get playing => true;
+  @override
+  double get volume => 0.7;
+  @override
+  Future<void> setVolume(double volume) async {}
+  @override
   Stream<double> get volumeStream => Stream.value(0.7);
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -55,6 +61,15 @@ class TestMusicPlayer implements BloomeeMusicPlayer {
   );
   @override
   Track get currentMedia => currentTrackInfo;
+  @override
+  List<Track> get queueTracks => queue.valueOrNull
+          ?.map(mediaItemToTrack)
+          .toList() ??
+      const <Track>[];
+  @override
+  int get currentQueueIndex => 0;
+  @override
+  Future<void> skipToQueueItem(int index) async {}
 
   TestMusicPlayer() {
     final current = trackToMediaItem(currentTrackInfo).copyWith(

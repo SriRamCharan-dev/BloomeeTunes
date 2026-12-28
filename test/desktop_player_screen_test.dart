@@ -4,8 +4,10 @@ import 'package:Bloomee/blocs/player_overlay/player_overlay_cubit.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
 import 'package:Bloomee/screens/screen/player_screen.dart';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
+import 'package:Bloomee/screens/widgets/swipe_artwork.dart';
+import 'package:Bloomee/screens/widgets/liquid_queue_rows.dart';
 import 'package:Bloomee/screens/widgets/up_next_panel.dart';
-import 'package:Bloomee/screens/widgets/wave_seek_bar.dart';
 import 'package:Bloomee/screens/widgets/mini_player_widget.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:Bloomee/screens/widgets/artwork_ambient_background.dart';
@@ -166,10 +168,20 @@ void main() {
       tester.view.physicalSize = size;
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: 'phone $size');
-      expect(find.byType(WaveSeekBar), findsOneWidget);
-      expect(
-          tester.getSize(find.byType(CoverImageVolSlider)).width, size.width);
-      expect(find.byType(UpNextPanel), findsOneWidget);
+      expect(find.byType(SwipeArtwork), findsOneWidget);
+      expect(find.byType(AfterglowRange), findsWidgets);
+      expect(find.byType(LiquidQueueRows), findsNothing);
+      expect(find.byType(LiquidQueueRows, skipOffstage: false), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Show up next'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byType(LiquidQueueRows), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'phone queue open $size');
+      await tester.tap(find.byTooltip('Show track controls'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LiquidQueueRows), findsNothing);
     }
     await tester.pumpWidget(const SizedBox());
   });

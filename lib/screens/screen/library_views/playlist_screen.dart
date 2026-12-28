@@ -12,6 +12,7 @@ import 'package:Bloomee/blocs/downloader/cubit/downloader_cubit.dart';
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/core/models/exported.dart';
 import 'package:Bloomee/core/models/media_playlist_model.dart';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
 import 'package:Bloomee/screens/screen/library_views/more_opts_sheet.dart';
@@ -592,28 +593,7 @@ class _Backdrop extends StatelessWidget {
     if (imageUrl.isEmpty) {
       return const ColoredBox(color: Default_Theme.themeColor);
     }
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        ArtworkAmbientBackground(imageUrl: imageUrl),
-        IgnorePointer(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Default_Theme.themeColor.withValues(alpha: 0),
-                  Default_Theme.themeColor.withValues(alpha: 0.7),
-                  Default_Theme.themeColor,
-                ],
-                stops: const [0, 0.55, 1],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
+    return ArtworkAmbientBackground(imageUrl: imageUrl);
   }
 }
 
@@ -838,26 +818,14 @@ class _CircleIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final enabled = onTap != null;
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: Colors.white.withValues(alpha: 0.06),
-        shape: CircleBorder(
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.1))),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          splashColor: Colors.white.withValues(alpha: 0.1),
-          highlightColor: Colors.white.withValues(alpha: 0.05),
-          child: SizedBox.square(
-            dimension: 44,
-            child: Icon(icon,
-                size: 20,
-                color: Colors.white.withValues(alpha: enabled ? 0.85 : 0.3)),
-          ),
-        ),
-      ),
+    return AfterglowIconButton(
+      icon: icon,
+      tooltip: tooltip,
+      size: 44,
+      iconSize: 20,
+      glassPill: true,
+      color: Colors.white.withValues(alpha: onTap != null ? 0.92 : 0.35),
+      onPressed: onTap,
     );
   }
 }

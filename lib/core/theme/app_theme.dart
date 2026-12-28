@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Canonical app theme.
+/// Canonical app theme — Afterglow Liquid Glass palette.
 ///
 /// Use [AppTheme] in new code. The [Default_Theme] typedef at the bottom of
 /// this file provides backward-compatible access for existing callers while
@@ -18,30 +18,73 @@ class AppTheme {
   static const fontAwesomeSolidFont =
       TextStyle(fontFamily: "FontAwesome-Solids");
 
-  // ── Colors ──────────────────────────────────────────────────────────────────
-  static const themeColor = Color(0xFF0C0D13);
-  static const primaryColor1 = Color(0xFFF5F5FA);
-  static const primaryColor2 = Color(0xFFECECF5);
-  static const accentColor1 = Color(0xFF79E6DA);
-  static const accentColor1light = Color(0xFF18C9ED);
-  static const accentColor2 = Color(0xFFB6B1FF);
+  // ── Colors (Afterglow Liquid Glass) ─────────────────────────────────────────
+  static const themeColor = Color(0xFF0B090E);
+  static const primaryColor1 = Color(0xFFFAF8FC);
+  static const primaryColor2 = Color(0xFFE0D9E6);
+  static const mutedColor = Color(0xFFC9C6D0);
+  static const accentColor1 = Color(0xFFFFB2BE); // Rose Petal
+  static const accentColor1light = Color(0xFFFFE2EC);
+  static const accentColor2 = Color(0xFFFFB2BE); // Unified Rose Petal accent
+  static const accentGlow = Color(0xFFFF8BB8);
   static const successColor = Color(0xFF5EFF43);
+  static const ambientGlow = Color(0xFF88344F);
+  static const ambientSpill = Color(0xFF462F78);
 
-  // List content stays on quiet, opaque surfaces. Selected controls use
-  // a single tint instead of another layer of backdrop filtering.
+  // Quiet glass row container matching Afterglow's divide-y track panels.
   static BoxDecoration panel(double radius, {bool selected = false}) =>
       BoxDecoration(
-        color: selected ? const Color(0xFF514E86) : const Color(0xFF1B1C26),
+        color: selected ? const Color(0x28FFB2BE) : const Color(0x0AFFFFFF),
+        border: Border.all(
+          color: selected ? const Color(0x45FFB2BE) : const Color(0x17FFFFFF),
+          width: 0.9,
+        ),
         borderRadius: BorderRadius.circular(radius),
+      );
+
+  // Afterglow `.glass-pill` decoration for active pills, badges, and buttons.
+  static BoxDecoration glassPill({
+    double radius = 999,
+    bool active = false,
+  }) =>
+      BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(
+          color: active ? const Color(0x48FFFFFF) : const Color(0x33FFFFFF),
+          width: 0.9,
+        ),
+        gradient: LinearGradient(
+          begin: const Alignment(-0.4, -1.0),
+          end: const Alignment(0.4, 1.0),
+          colors: active
+              ? const [
+                  Color(0x3DFFFFFF),
+                  Color(0x18FFFFFF),
+                  Color(0x29FFFFFF),
+                ]
+              : const [
+                  Color(0x2EFFFFFF),
+                  Color(0x0DFFFFFF),
+                  Color(0x1CFFFFFF),
+                ],
+          stops: const [0.0, 0.62, 1.0],
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x29000000),
+            blurRadius: 12,
+            offset: Offset(0, 3),
+          ),
+        ],
       );
 
   // ── Theme Data ───────────────────────────────────────────────────────────────
   ThemeData get defaultThemeData {
     const darkScheme = ColorScheme.dark(
-      primary: accentColor2,
+      primary: accentColor1,
       secondary: accentColor1,
       surface: themeColor,
-      surfaceContainerHighest: Color(0xFF22232F),
+      surfaceContainerHighest: Color(0xFF1D1826),
       onPrimary: themeColor,
       onSecondary: themeColor,
       onSurface: primaryColor1,
@@ -50,31 +93,159 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       scaffoldBackgroundColor: themeColor,
-      dialogTheme: const DialogThemeData(backgroundColor: themeColor),
-      primaryColorDark: accentColor2,
+      // Eliminate stiff Material grey ripples globally so every control adopts
+      // Afterglow's soft rose-tinted liquid glass feedback.
+      splashFactory: NoSplash.splashFactory,
+      splashColor: Colors.transparent,
+      highlightColor: const Color(0x14FFB2BE),
+      hoverColor: const Color(0x0DFFFFFF),
+      focusColor: const Color(0x1AFFB2BE),
+      dialogTheme: const DialogThemeData(
+        backgroundColor: Color(0xF514101B),
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(26)),
+          side: BorderSide(color: Color(0x28FFFFFF), width: 0.9),
+        ),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: Color(0xF0120E18),
+        surfaceTintColor: Colors.transparent,
+        dragHandleColor: Color(0x52FFFFFF),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+      ),
+      snackBarTheme: const SnackBarThemeData(
+        backgroundColor: Color(0xEB181320),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(18)),
+          side: BorderSide(color: Color(0x28FFFFFF), width: 0.8),
+        ),
+        contentTextStyle: TextStyle(color: primaryColor1, fontFamily: 'Gilroy'),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: ButtonStyle(
+          foregroundColor: const WidgetStatePropertyAll(primaryColor1),
+          overlayColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.pressed)) {
+              return const Color(0x22FFFFFF);
+            }
+            if (states.contains(WidgetState.hovered)) {
+              return const Color(0x12FFFFFF);
+            }
+            return Colors.transparent;
+          }),
+          splashFactory: NoSplash.splashFactory,
+        ),
+      ),
+      elevatedButtonTheme: const ElevatedButtonThemeData(
+        style: ButtonStyle(
+          elevation: WidgetStatePropertyAll(0),
+          backgroundColor: WidgetStatePropertyAll(Color(0x26FFFFFF)),
+          foregroundColor: WidgetStatePropertyAll(primaryColor1),
+          overlayColor: WidgetStatePropertyAll(Color(0x22FFB2BE)),
+          splashFactory: NoSplash.splashFactory,
+          padding: WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          ),
+          shape: WidgetStatePropertyAll(
+            StadiumBorder(
+              side: BorderSide(color: Color(0x36FFFFFF), width: 0.9),
+            ),
+          ),
+          textStyle: WidgetStatePropertyAll(
+            TextStyle(
+              fontFamily: 'Unageo',
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+      filledButtonTheme: const FilledButtonThemeData(
+        style: ButtonStyle(
+          elevation: WidgetStatePropertyAll(0),
+          backgroundColor: WidgetStatePropertyAll(Color(0x2EFFB2BE)),
+          foregroundColor: WidgetStatePropertyAll(primaryColor1),
+          overlayColor: WidgetStatePropertyAll(Color(0x24FFFFFF)),
+          splashFactory: NoSplash.splashFactory,
+          padding: WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          ),
+          shape: WidgetStatePropertyAll(
+            StadiumBorder(
+              side: BorderSide(color: Color(0x48FFB2BE), width: 0.9),
+            ),
+          ),
+          textStyle: WidgetStatePropertyAll(
+            TextStyle(
+              fontFamily: 'Unageo',
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
+      outlinedButtonTheme: const OutlinedButtonThemeData(
+        style: ButtonStyle(
+          foregroundColor: WidgetStatePropertyAll(primaryColor1),
+          backgroundColor: WidgetStatePropertyAll(Color(0x0FFFFFFF)),
+          overlayColor: WidgetStatePropertyAll(Color(0x1EFFFFFF)),
+          splashFactory: NoSplash.splashFactory,
+          side: WidgetStatePropertyAll(
+            BorderSide(color: Color(0x30FFFFFF), width: 0.9),
+          ),
+          shape: WidgetStatePropertyAll(StadiumBorder()),
+          padding: WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          ),
+          textStyle: WidgetStatePropertyAll(
+            TextStyle(
+              fontFamily: 'Unageo',
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+      textButtonTheme: const TextButtonThemeData(
+        style: ButtonStyle(
+          foregroundColor: WidgetStatePropertyAll(accentColor1),
+          overlayColor: WidgetStatePropertyAll(Color(0x1AFFB2BE)),
+          splashFactory: NoSplash.splashFactory,
+          shape: WidgetStatePropertyAll(StadiumBorder()),
+          textStyle: WidgetStatePropertyAll(
+            TextStyle(
+              fontFamily: 'Unageo',
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+      primaryColorDark: accentColor1,
       fontFamily: 'Gilroy',
       primarySwatch: MaterialColor(
-        accentColor2.toARGB32(),
+        accentColor1.toARGB32(),
         {
-          50: accentColor2.withValues(alpha: 0.1),
-          100: accentColor2.withValues(alpha: 0.2),
-          200: accentColor2.withValues(alpha: 0.3),
-          300: accentColor2.withValues(alpha: 0.4),
-          400: accentColor2.withValues(alpha: 0.5),
-          500: accentColor2.withValues(alpha: 0.6),
-          600: accentColor2.withValues(alpha: 0.7),
-          700: accentColor2.withValues(alpha: 0.8),
-          800: accentColor2.withValues(alpha: 0.9),
-          900: accentColor2,
+          50: accentColor1.withValues(alpha: 0.1),
+          100: accentColor1.withValues(alpha: 0.2),
+          200: accentColor1.withValues(alpha: 0.3),
+          300: accentColor1.withValues(alpha: 0.4),
+          400: accentColor1.withValues(alpha: 0.5),
+          500: accentColor1.withValues(alpha: 0.6),
+          600: accentColor1.withValues(alpha: 0.7),
+          700: accentColor1.withValues(alpha: 0.8),
+          800: accentColor1.withValues(alpha: 0.9),
+          900: accentColor1,
         },
       ),
-      colorScheme: darkScheme.copyWith(
-        primary: accentColor2,
-        secondary: accentColor2,
-      ),
+      colorScheme: darkScheme,
       iconTheme: const IconThemeData(color: primaryColor1),
       scrollbarTheme: ScrollbarThemeData(
-        thumbColor: WidgetStateProperty.all(accentColor2),
+        thumbColor: WidgetStateProperty.all(accentColor1),
         interactive: true,
         radius: const Radius.circular(10),
         thickness: WidgetStateProperty.all(5),
@@ -82,15 +253,17 @@ class AppTheme {
       appBarTheme: const AppBarTheme(
         backgroundColor: themeColor,
         foregroundColor: primaryColor1,
-        surfaceTintColor: themeColor,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
         iconTheme: IconThemeData(color: primaryColor1),
       ),
       progressIndicatorTheme:
-          const ProgressIndicatorThemeData(color: accentColor2),
+          const ProgressIndicatorThemeData(color: accentColor1),
       textSelectionTheme: const TextSelectionThemeData(
-        cursorColor: accentColor2,
-        selectionColor: accentColor2,
-        selectionHandleColor: accentColor2,
+        cursorColor: accentColor1,
+        selectionColor: accentColor1,
+        selectionHandleColor: accentColor1,
       ),
       brightness: Brightness.dark,
       switchTheme: SwitchThemeData(
@@ -98,31 +271,32 @@ class AppTheme {
         trackOutlineColor: const WidgetStatePropertyAll(Colors.white12),
         trackColor: WidgetStateProperty.resolveWith((states) =>
             states.contains(WidgetState.selected)
-                ? const Color(0xFF6366DC)
-                : const Color(0xFF41424F)),
+                ? const Color(0xFFB85C78)
+                : const Color(0xFF393244)),
       ),
       searchBarTheme: const SearchBarThemeData(
         backgroundColor: WidgetStatePropertyAll(themeColor),
       ),
       popupMenuTheme: const PopupMenuThemeData(
-        color: Color(0xFA242530),
+        color: Color(0xF5191422),
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.circular(22))),
+            borderRadius: BorderRadius.all(Radius.circular(22)),
+            side: BorderSide(color: Color(0x28FFFFFF), width: 0.8)),
         textStyle: TextStyle(color: primaryColor1),
       ),
       dropdownMenuTheme: const DropdownMenuThemeData(
         menuStyle: MenuStyle(
-          backgroundColor: WidgetStatePropertyAll(themeColor),
+          backgroundColor: WidgetStatePropertyAll(Color(0xFF191422)),
         ),
         textStyle: TextStyle(color: primaryColor1),
       ),
       menuTheme: const MenuThemeData(
         style: MenuStyle(
-          backgroundColor: WidgetStatePropertyAll(themeColor),
+          backgroundColor: WidgetStatePropertyAll(Color(0xFF191422)),
         ),
       ),
       cardTheme: const CardThemeData(
-        color: themeColor,
+        color: Color(0xFF14101B),
         surfaceTintColor: Colors.transparent,
       ),
     );

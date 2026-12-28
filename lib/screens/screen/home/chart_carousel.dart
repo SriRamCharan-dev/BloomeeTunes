@@ -368,7 +368,10 @@ class ChartCarouselViewState extends State<ChartCarouselView> {
   }
 }
 
-/// Chart cover with its title over a dark fade (original design).
+/// Afterglow Featured Release hero card matching `src/App.tsx`:
+/// `rounded-[28px]`, `border white/20%`, inset top highlight, deep shadow,
+/// rich obsidian bottom scrim, top-left `glass-pill` badge with rose dot,
+/// bold tight-tracked title, subtitle, and `glass-pill` action buttons.
 class _ChartCard extends StatelessWidget {
   final ChartSummary chart;
   final VoidCallback onTap;
@@ -378,65 +381,203 @@ class _ChartCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final art = chart.thumbnail;
     final url = art?.urlHigh ?? art?.url ?? art?.urlLow ?? '';
+    const radius = BorderRadius.all(Radius.circular(28));
     return RepaintBoundary(
       child: GestureDetector(
         onTap: onTap,
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(24),
-            child: LayoutBuilder(
-              builder: (context, box) => Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (url.isNotEmpty)
-                    LoadImageCached(
-                      imageUrl: url,
-                      fallbackUrl: art?.url,
-                      width: box.maxWidth,
-                      height: box.maxHeight,
-                    )
-                  else
-                    ColoredBox(
-                      color:
-                          Default_Theme.primaryColor2.withValues(alpha: 0.08),
-                      child: Icon(MingCute.music_2_fill,
-                          size: 48,
-                          color: Colors.white.withValues(alpha: 0.15)),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: radius,
+              color: const Color(0xFF291323),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.20),
+                width: 1.0,
+              ),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x7009050F),
+                  blurRadius: 36,
+                  offset: Offset(0, 14),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: const BorderRadius.all(Radius.circular(27)),
+              child: LayoutBuilder(
+                builder: (context, box) => Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (url.isNotEmpty)
+                      LoadImageCached(
+                        imageUrl: url,
+                        fallbackUrl: art?.url,
+                        width: box.maxWidth,
+                        height: box.maxHeight,
+                        fit: BoxFit.cover,
+                      )
+                    else
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: RadialGradient(
+                            center: Alignment(0.6, -0.2),
+                            radius: 1.1,
+                            colors: [Color(0xFF994461), Color(0xFF201020)],
+                          ),
+                        ),
+                        child: Center(
+                          child: Icon(
+                            MingCute.music_2_fill,
+                            size: 56,
+                            color: Color(0x2EFFFFFF),
+                          ),
+                        ),
+                      ),
+                    // Afterglow rich obsidian fade:
+                    // linear-gradient(0deg,#100914 0%,#100914ed 14%,#10091474 50%,transparent 78%)
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.bottomCenter,
+                          end: Alignment.topCenter,
+                          colors: [
+                            Color(0xFF100914),
+                            Color(0xED100914),
+                            Color(0x74100914),
+                            Color(0x00100914),
+                          ],
+                          stops: [0.0, 0.14, 0.50, 0.78],
+                        ),
+                      ),
                     ),
-                  const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Color(0x00000000),
-                          Color(0x40000000),
-                          Color(0xCC000000),
+                    // Subtle inner top specular rim (inset 0 1px 0 #ffffff40)
+                    const Positioned(
+                      top: 0,
+                      left: 18,
+                      right: 18,
+                      height: 1,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              Color(0x00FFFFFF),
+                              Color(0x55FFFFFF),
+                              Color(0x00FFFFFF),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    // Top-left Afterglow `FEATURED` glass-pill badge
+                    Positioned(
+                      top: 14,
+                      left: 14,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 11, vertical: 5.5),
+                        decoration: AppTheme.glassPill(radius: 999),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: AppTheme.accentColor1,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Color(0x99FF9EBD),
+                                    blurRadius: 6,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 7),
+                            const Text(
+                              'FEATURED CHART',
+                              style: TextStyle(
+                                color: Color(0xFFFFE0E7),
+                                fontFamily: 'Unageo',
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.3,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    // Bottom-left title + subtitle + glass-pill action row
+                    Positioned(
+                      left: 18,
+                      right: 18,
+                      bottom: 16,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            chart.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppTheme.primaryColor1,
+                              fontFamily: 'Unageo',
+                              fontSize: 30,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -1.1,
+                              height: 1.04,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 15, vertical: 9),
+                                decoration: AppTheme.glassPill(
+                                    radius: 999, active: true),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.play_arrow_rounded,
+                                      color: Colors.white,
+                                      size: 18,
+                                    ),
+                                    SizedBox(width: 6),
+                                    Text(
+                                      'Listen Now',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontFamily: 'Unageo',
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                width: 38,
+                                height: 38,
+                                decoration: AppTheme.glassPill(radius: 999),
+                                child: const Icon(
+                                  Icons.arrow_forward_rounded,
+                                  color: Colors.white,
+                                  size: 17,
+                                ),
+                              ),
+                            ],
+                          ),
                         ],
-                        stops: [0.3, 0.6, 1],
                       ),
                     ),
-                  ),
-                  Positioned(
-                    left: 20,
-                    right: 20,
-                    bottom: 18,
-                    child: Text(
-                      chart.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Default_Theme.secondoryTextStyleMedium.copyWith(
-                        color: Colors.white,
-                        fontFamily: 'Unageo',
-                        fontSize: 24,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.3,
-                        height: 1.2,
-                      ),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -492,7 +633,7 @@ class _CarouselSkeleton extends StatelessWidget {
         itemBuilder: (_, __) => Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6),
           child: HomeSkeleton(
-              width: page, height: metrics.chartHeight, radius: 24),
+              width: page, height: metrics.chartHeight, radius: 28),
         ),
       ),
     );

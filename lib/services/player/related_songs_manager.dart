@@ -1,4 +1,5 @@
 import 'dart:developer';
+import 'package:Bloomee/services/recommendations/discovery_queue_service.dart';
 import 'package:Bloomee/services/recommendations/taste.dart';
 import 'package:Bloomee/services/recommendations/personal_mix.dart';
 import 'package:Bloomee/core/models/exported.dart';
@@ -15,6 +16,8 @@ class RelatedSongsManager {
   final BehaviorSubject<List<Track>> relatedSongs =
       BehaviorSubject<List<Track>>.seeded([]);
   final PluginService _pluginService;
+  late final DiscoveryQueueService _discovery =
+      DiscoveryQueueService(_pluginService);
   final Set<String> _fetchedTrackIds = <String>{};
 
   String? _referenceTrackId;
@@ -29,51 +32,60 @@ class RelatedSongsManager {
 
   RelatedSongsManager(this._pluginService);
 
-  /// Tops the queue up with radio tracks for [currentMedia] when it is about
-  /// to run out. [remaining] counts the tracks after the current one; it is
-  /// read again after each fetch because the queue can change meanwhile.
+  /// Tops the queue up with radio + cross-app discovery tracks for
+  /// [currentMedia] whenever 3 or fewer tracks remain so unlimited swiping
+  /// never stalls or traps the listener inside a short playlist/mix.
   Future<void> checkForRelatedSongs({
     required Track currentMedia,
     required int Function() remaining,
     required LoopMode loopMode,
+    bool forceDiscovery = false,
   }) async {
-    if (loopMode == LoopMode.all || remaining() > 0) return;
+    if (!forceDiscovery && (loopMode == LoopMode.all || remaining() > 3)) {
+      return;
+    }
 
-    final autoPlay =
-        await SettingsDAO(DBProvider.db).getSettingBool(SettingKeys.autoPlay);
-    if (autoPlay != null && !autoPlay) return;
+    if (!forceDiscovery) {
+      final autoPlay =
+          await SettingsDAO(DBProvider.db).getSettingBool(SettingKeys.autoPlay);
+      if (autoPlay != null && !autoPlay) return;
+    }
 
     final parts = tryParseMediaId(currentMedia.id);
-    if (parts == null) {
-      return;
+    if (parts != null && parts.pluginId != kLocalPluginId) {
+      _syncReferenceState(
+        trackId: currentMedia.id,
+        pluginId: parts.pluginId,
+        localId: parts.localId,
+      );
+
+      if (relatedSongs.value.isEmpty) {
+        await _fetchNextRadioPage(currentMedia);
+        if (_referenceTrackId != currentMedia.id || relatedSongs.isClosed) {
+          return;
+        }
+      }
+      _appendBuffered(remaining, force: forceDiscovery);
     }
 
-    if (parts.pluginId == kLocalPluginId) {
-      clearRelatedSongs();
-      return;
-    }
-
-    _syncReferenceState(
-      trackId: currentMedia.id,
-      pluginId: parts.pluginId,
-      localId: parts.localId,
-    );
-
-    if (relatedSongs.value.isEmpty) {
-      await _fetchNextRadioPage(currentMedia);
-      if (_referenceTrackId != currentMedia.id || relatedSongs.isClosed) return;
-    }
-    _appendBuffered(remaining);
-
-    if (relatedSongs.value.isEmpty) {
-      await _fetchNextRadioPage(currentMedia);
-      if (_referenceTrackId != currentMedia.id || relatedSongs.isClosed) return;
-      _appendBuffered(remaining);
+    // Pull cross-app discovery tracks (charts, home sections, other plugins)
+    // whenever radio is exhausted, empty, or remaining queue is still low.
+    if (forceDiscovery || remaining() <= 2) {
+      final batch = await _discovery.fetchNextBatch(
+        seedTrack: currentMedia,
+        excludeIds: _fetchedTrackIds,
+        desired: 12,
+      );
+      if (relatedSongs.isClosed || batch.isEmpty) return;
+      for (final t in batch) {
+        _fetchedTrackIds.add(t.id);
+      }
+      onAddQueueItems?.call(batch);
     }
   }
 
-  void _appendBuffered(int Function() remaining) {
-    if (relatedSongs.value.isNotEmpty && remaining() < 2) {
+  void _appendBuffered(int Function() remaining, {bool force = false}) {
+    if (relatedSongs.value.isNotEmpty && (force || remaining() <= 3)) {
       onAddQueueItems?.call(relatedSongs.value);
       relatedSongs.add([]);
     }

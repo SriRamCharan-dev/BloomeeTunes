@@ -11,6 +11,7 @@ import 'package:Bloomee/screens/widgets/backup_import_flow.dart';
 import 'package:Bloomee/screens/widgets/snackbar.dart';
 import 'package:Bloomee/screens/widgets/song_tile.dart';
 import 'package:flutter/material.dart';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
@@ -72,7 +73,7 @@ class _OfflineScreenState extends State<OfflineScreen> {
     final l10n = AppLocalizations.of(context)!;
     return SafeArea(
       child: Scaffold(
-        backgroundColor: Default_Theme.themeColor,
+        backgroundColor: Colors.transparent,
         body: BlocBuilder<DownloaderCubit, DownloaderState>(
           builder: (context, state) {
             if (_searchController.text.isEmpty) {
@@ -192,28 +193,30 @@ class _OfflineScreenState extends State<OfflineScreen> {
         child: _isSearch ? _buildSearchField(l10n) : _buildTitle(l10n),
       ),
       actions: [
-        !_isSearch
-            ? Tooltip(
-                message: l10n.offlineRefreshTooltip,
-                child: IconButton(
-                  icon: const Icon(MingCute.refresh_2_line),
-                  onPressed: () {
-                    context.read<DownloaderCubit>().refreshDownloadedSongs();
-                  },
-                ),
-              )
-            : const SizedBox.shrink(),
-        Tooltip(
-          message:
-              _isSearch ? l10n.offlineCloseSearch : l10n.offlineSearchTooltip,
-          child: IconButton(
-            icon: Icon(
-              _isSearch ? Icons.close : Icons.search,
-              color: Default_Theme.primaryColor1,
-            ),
-            onPressed: _toggleSearch,
+        if (!_isSearch) ...[
+          AfterglowIconButton(
+            tooltip: l10n.offlineRefreshTooltip,
+            icon: MingCute.refresh_2_line,
+            size: 40,
+            iconSize: 20,
+            glassPill: true,
+            onPressed: () {
+              context.read<DownloaderCubit>().refreshDownloadedSongs();
+            },
           ),
+          const SizedBox(width: 8),
+        ],
+        AfterglowIconButton(
+          tooltip:
+              _isSearch ? l10n.offlineCloseSearch : l10n.offlineSearchTooltip,
+          icon: _isSearch ? Icons.close : Icons.search,
+          size: 40,
+          iconSize: 20,
+          glassPill: true,
+          active: _isSearch,
+          onPressed: _toggleSearch,
         ),
+        const SizedBox(width: 12),
       ],
     );
   }

@@ -100,4 +100,45 @@ void main() {
     expect(await personalMix(source, 'local', [], profile: empty), isEmpty);
     expect(source.calls, 0);
   });
+
+  test('time-of-day cosine affinity boosts tracks matching current hour', () {
+    final nightNow = DateTime(2026, 5, 20, 23, 30);
+    final morningArtist = song('sunrise', 'Dawn');
+    final nightArtist = song('midnight', 'Nocturne');
+    final t = Taste(
+      [
+        (morningArtist, DateTime(2026, 5, 19, 8, 0)),
+        (morningArtist, DateTime(2026, 5, 18, 8, 30)),
+        (nightArtist, DateTime(2026, 5, 19, 23, 0)),
+        (nightArtist, DateTime(2026, 5, 18, 23, 45)),
+      ],
+      [],
+      nightNow,
+    );
+    expect(t.dayPart, DayPart.night);
+    expect(t.timeContextScore(nightArtist),
+        greaterThan(t.timeContextScore(morningArtist)));
+    expect(
+        t.rank([morningArtist, nightArtist], now: nightNow).first.id,
+        nightArtist.id);
+  });
+
+  test('fast skip feedback penalizes skipped tracks without banning forever',
+      () {
+    final freshNow = DateTime(2026, 5, 20, 18, 0);
+    final skippedSong = song('annoying', 'ArtistX');
+    final neutralSong = song('fresh', 'ArtistY');
+    final t = Taste(
+      [(skippedSong, freshNow.subtract(const Duration(days: 5)))],
+      [],
+      freshNow,
+      skips: [
+        (skippedSong, freshNow.subtract(const Duration(hours: 2))),
+        (skippedSong, freshNow.subtract(const Duration(hours: 4))),
+      ],
+    );
+    expect(
+        t.rank([skippedSong, neutralSong], now: freshNow, explore: true).first.id,
+        neutralSong.id);
+  });
 }

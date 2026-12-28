@@ -1,23 +1,27 @@
 import 'package:Bloomee/core/constants/route_paths.dart';
-import 'package:Bloomee/screens/widgets/global_footer.dart';
-import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:Bloomee/routes/shell_branch_container.dart';
+import 'package:Bloomee/screens/screen/afterglow_explore_tab.dart';
+import 'package:Bloomee/screens/screen/afterglow_settings_tab.dart';
+import 'package:Bloomee/screens/screen/chart/chart_view.dart';
 import 'package:Bloomee/screens/screen/common_views/add_to_playlist_screen.dart';
 import 'package:Bloomee/screens/screen/explore_screen.dart';
 import 'package:Bloomee/screens/screen/library_screen.dart';
 import 'package:Bloomee/screens/screen/library_views/import_media_view.dart';
 import 'package:Bloomee/screens/screen/library_views/import_process_screen.dart';
 import 'package:Bloomee/screens/screen/library_views/playlist_screen.dart';
-import 'package:Bloomee/screens/screen/offline_screen.dart';
 import 'package:Bloomee/screens/screen/local_music_screen.dart';
+import 'package:Bloomee/screens/screen/offline_screen.dart';
 import 'package:Bloomee/screens/screen/search_screen.dart';
-import 'package:Bloomee/screens/screen/chart/chart_view.dart';
+import 'package:Bloomee/screens/widgets/global_footer.dart';
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
-/// Canonical app router configuration.
-///
-/// Use [AppRouter] in new code. The [GlobalRoutes] typedef at the bottom
-/// provides backward-compatible access for existing callers.
+/// Canonical app router configuration — exact Afterglow 5-tab shell:
+/// 0: Home (Listen Now)
+/// 1: Explore
+/// 2: Library
+/// 3: Search
+/// 4: Settings
 class AppRouter {
   static final globalRouterKey = GlobalKey<NavigatorState>();
 
@@ -30,6 +34,18 @@ class AppRouter {
         parentNavigatorKey: globalRouterKey,
         name: RoutePaths.addToPlaylistScreen,
         builder: (context, state) => const AddToPlaylistScreen(),
+      ),
+      GoRoute(
+        path: '/LocalMusic',
+        parentNavigatorKey: globalRouterKey,
+        name: RoutePaths.localMusicScreen,
+        builder: (context, state) => const LocalMusicScreen(),
+      ),
+      GoRoute(
+        path: '/Offline',
+        parentNavigatorKey: globalRouterKey,
+        name: RoutePaths.offlineScreen,
+        builder: (context, state) => const OfflineScreen(),
       ),
       StatefulShellRoute(
           builder: (context, state, navigationShell) =>
@@ -58,6 +74,12 @@ class AppRouter {
                           );
                         }),
                   ])
+            ]),
+            StatefulShellBranch(routes: [
+              GoRoute(
+                path: '/Discover',
+                builder: (context, state) => const AfterglowExploreTab(),
+              ),
             ]),
             StatefulShellBranch(routes: [
               GoRoute(
@@ -110,16 +132,8 @@ class AppRouter {
             ]),
             StatefulShellBranch(routes: [
               GoRoute(
-                name: RoutePaths.localMusicScreen,
-                path: '/LocalMusic',
-                builder: (context, state) => const LocalMusicScreen(),
-              ),
-            ]),
-            StatefulShellBranch(routes: [
-              GoRoute(
-                name: RoutePaths.offlineScreen,
-                path: '/Offline',
-                builder: (context, state) => const OfflineScreen(),
+                path: '/Settings',
+                builder: (context, state) => const AfterglowSettingsTab(),
               ),
             ]),
           ])

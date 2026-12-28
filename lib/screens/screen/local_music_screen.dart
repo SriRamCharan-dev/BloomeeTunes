@@ -4,6 +4,7 @@ import 'package:Bloomee/blocs/local_music/cubit/local_music_cubit.dart';
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/core/models/exported.dart';
 import 'package:Bloomee/core/models/media_playlist_model.dart';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
 import 'package:Bloomee/screens/widgets/bloomee_ui_kit/bloomee_dialog.dart';
@@ -128,7 +129,7 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
   Widget build(BuildContext context) {
     return SafeArea(
       child: Scaffold(
-        backgroundColor: Default_Theme.themeColor,
+        backgroundColor: Colors.transparent,
         body: BlocConsumer<LocalMusicCubit, LocalMusicState>(
           listener: (context, state) {
             if (state is LocalMusicLoaded) {
@@ -552,30 +553,41 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
               ),
       ),
       actions: [
-        if (!_isSearch && state is LocalMusicLoaded)
-          IconButton(
+        if (!_isSearch && state is LocalMusicLoaded) ...[
+          AfterglowIconButton(
             tooltip: AppLocalizations.of(context)!.localMusicRescanDevice,
-            icon: const Icon(MingCute.refresh_2_line,
-                color: Default_Theme.primaryColor1),
+            icon: MingCute.refresh_2_line,
+            size: 40,
+            iconSize: 20,
+            glassPill: true,
             onPressed: () => context.read<LocalMusicCubit>().scan(),
           ),
-        if (!_isSearch && !LocalMusicService.isMobile)
-          IconButton(
+          const SizedBox(width: 8),
+        ],
+        if (!_isSearch && !LocalMusicService.isMobile) ...[
+          AfterglowIconButton(
             tooltip: AppLocalizations.of(context)!.localMusicAddFolder,
-            icon: const Icon(MingCute.new_folder_line,
-                color: Default_Theme.primaryColor1),
+            icon: MingCute.new_folder_line,
+            size: 40,
+            iconSize: 20,
+            glassPill: true,
             onPressed: () =>
                 context.read<LocalMusicCubit>().addFolderViaPicker(),
           ),
-        IconButton(
+          const SizedBox(width: 8),
+        ],
+        AfterglowIconButton(
           tooltip: _isSearch
               ? AppLocalizations.of(context)!.localMusicCloseSearch
               : AppLocalizations.of(context)!.localMusicOpenSearch,
-          icon: Icon(_isSearch ? Icons.close : MingCute.search_2_line,
-              color: Default_Theme.primaryColor1),
+          icon: _isSearch ? Icons.close : MingCute.search_2_line,
+          size: 40,
+          iconSize: 20,
+          glassPill: true,
+          active: _isSearch,
           onPressed: _toggleSearch,
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 12),
       ],
     );
   }
@@ -591,26 +603,23 @@ class _ActionChipButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Default_Theme.accentColor2.withValues(alpha: 0.12),
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 16, color: Default_Theme.accentColor2),
-              const SizedBox(width: 6),
-              Text(label,
-                  style: const TextStyle(
-                      color: Default_Theme.accentColor2,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600)),
-            ],
-          ),
+    return AfterglowPressSurface(
+      onTap: onTap,
+      child: Container(
+        decoration: AppTheme.glassPill(radius: 999),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: Default_Theme.accentColor1),
+            const SizedBox(width: 6),
+            Text(label,
+                style: const TextStyle(
+                    fontFamily: 'Unageo',
+                    color: Default_Theme.primaryColor1,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600)),
+          ],
         ),
       ),
     );

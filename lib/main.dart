@@ -38,6 +38,7 @@ import 'package:Bloomee/services/bootstrap.dart';
 import 'package:Bloomee/services/audio_service_initializer.dart';
 import 'package:Bloomee/services/keyboard_shortcuts_service.dart';
 import 'package:Bloomee/services/shortcut_indicator_service.dart';
+import 'package:Bloomee/screens/widgets/afterglow_launch_intro.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/screens/widgets/backup_import_flow.dart';
 import 'package:Bloomee/blocs/backup/backup_cubit.dart';
@@ -142,19 +143,7 @@ Future<void> main(List<String> arguments) async {
   if (io.Platform.isAndroid) {
     runApp(MaterialApp(
       debugShowCheckedModeBanner: false,
-      home: Scaffold(
-        backgroundColor: const Color(0xFF090F20),
-        body: Center(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const CircularProgressIndicator(color: Color(0xFF9AB8FF)),
-          const SizedBox(height: 22),
-          ValueListenableBuilder<String>(
-            valueListenable: stage,
-            builder: (_, label, child) =>
-                Text(label, style: const TextStyle(color: Colors.white)),
-          ),
-        ])),
-      ),
+      home: AfterglowBootSplash(stage: stage),
     ));
     await WidgetsBinding.instance.endOfFrame;
   }
@@ -509,7 +498,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                         child: ShortcutIndicatorOverlay(
                           child: GlobalEventListener(
                             navigatorKey: GlobalRoutes.globalRouterKey,
-                            child: child!,
+                            child: AfterglowLaunchIntro(child: child!),
                           ),
                         ),
                       );

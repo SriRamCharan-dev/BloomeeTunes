@@ -11,6 +11,7 @@ import 'dart:io';
 
 import 'package:Bloomee/core/models/exported.dart' hide MediaItem;
 import 'package:Bloomee/core/models/media_playlist_model.dart';
+import 'package:Bloomee/utils/artwork_url.dart';
 import 'package:audio_service/audio_service.dart';
 
 /// Convert a plugin [Track] to an audio_service [MediaItem].
@@ -20,6 +21,18 @@ MediaItem trackToMediaItem(Track track) {
   final artistStr = track.artists.isNotEmpty
       ? track.artists.map((a) => a.name).join(', ')
       : 'Unknown Artist';
+  // Prefer high-res artwork and upgrade known CDN thumbnail sizes so Android
+  // lock screen, notification center, and MediaSession receive crisp HD art.
+  final hdArt = bestArtworkUrl(
+    high: track.thumbnail.urlHigh,
+    url: track.thumbnail.url,
+    low: track.thumbnail.urlLow,
+    allowSpeculativeYouTube: false,
+  );
+  final rawUrl = track.thumbnail.url.trim();
+  final safeHigh = hdArt.isNotEmpty
+      ? hdArt
+      : (track.thumbnail.urlHigh ?? (rawUrl.isNotEmpty ? rawUrl : null));
 
   return MediaItem(
     id: track.id,
@@ -27,15 +40,15 @@ MediaItem trackToMediaItem(Track track) {
     album: track.album?.title ?? '',
     // audio_service_win C++ crashes on null album (std::get<std::string> on null variant).
     artist: artistStr,
-    artUri: _safeArtUri(track.thumbnail.url),
+    artUri: _safeArtUri(hdArt.isNotEmpty ? hdArt : track.thumbnail.url),
     duration: track.durationMs != null
         ? Duration(milliseconds: track.durationMs!.toInt())
         : null,
     extras: <String, dynamic>{
       'isExplicit': track.isExplicit,
-      'thumbnailUrl': track.thumbnail.url,
+      'thumbnailUrl': rawUrl.isNotEmpty ? rawUrl : hdArt,
       'thumbnailUrlLow': track.thumbnail.urlLow,
-      'thumbnailUrlHigh': track.thumbnail.urlHigh,
+      'thumbnailUrlHigh': safeHigh,
     },
   );
 }
@@ -91,6 +104,17 @@ Track mediaItemToTrack(MediaItem mi) {
       .map((name) => ArtistSummary(id: '', name: name))
       .toList();
 
+  final artFallback = mi.artUri?.toString() ?? '';
+  final extraUrl = (mi.extras?['thumbnailUrl'] as String?)?.trim();
+  final extraLow = (mi.extras?['thumbnailUrlLow'] as String?)?.trim();
+  final extraHigh = (mi.extras?['thumbnailUrlHigh'] as String?)?.trim();
+  final primaryUrl = (extraUrl != null && extraUrl.isNotEmpty)
+      ? extraUrl
+      : artFallback;
+  final highUrl = (extraHigh != null && extraHigh.isNotEmpty)
+      ? extraHigh
+      : (artFallback.isNotEmpty ? artFallback : null);
+
   return Track(
     id: mi.id,
     title: mi.title,
@@ -99,7 +123,9 @@ Track mediaItemToTrack(MediaItem mi) {
         ? AlbumSummary(id: '', title: mi.album!, artists: [])
         : null,
     thumbnail: Artwork(
-      url: mi.artUri?.toString() ?? '',
+      url: primaryUrl,
+      urlLow: (extraLow != null && extraLow.isNotEmpty) ? extraLow : null,
+      urlHigh: highUrl,
       layout: ImageLayout.square,
     ),
     durationMs:

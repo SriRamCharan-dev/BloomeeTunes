@@ -19,6 +19,8 @@ import 'package:Bloomee/services/player/player_engine.dart';
 import 'package:Bloomee/services/player/player_error_handler.dart';
 import 'package:Bloomee/services/player/queue_manager.dart';
 import 'package:Bloomee/services/player/related_songs_manager.dart';
+import 'package:Bloomee/services/player/buds_auto_switch.dart';
+import 'package:Bloomee/services/recommendations/personal_mix.dart';
 import 'package:Bloomee/services/player/recently_played_tracker.dart';
 import 'package:Bloomee/services/plugin/plugin_service.dart';
 import 'package:Bloomee/services/meta_resolver/smart_track_replacement_service.dart';
@@ -411,6 +413,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     };
 
     _relatedSongsManager.onAddQueueItems = _queueManager.addTracks;
+    BudsAutoSwitchService.instance.attach(engine).ignore();
 
     _recentlyPlayedTracker = RecentlyPlayedTracker(
       engine,
@@ -1142,9 +1145,53 @@ class BloomeeMusicPlayer extends BaseAudioHandler
 
   @override
   Future<void> skipToNext() async {
+    _recordPotentialSkip();
     _errorHandler.resetCircuitBreaker();
     _shouldResumeAfterInterruption = false;
     await _internalSkipToNext();
+  }
+
+  /// Unlimited discovery swipe: plays the next track immediately when buffered,
+  /// prefetches cross-app charts/sections/radio tracks whenever `<= 3` remain,
+  /// and fetches on demand if the listener reaches the end of any queue.
+  Future<void> skipToNextDiscovery() async {
+    _recordPotentialSkip();
+    _errorHandler.resetCircuitBreaker();
+    _shouldResumeAfterInterruption = false;
+    if (_queueManager.remaining <= 3) {
+      final track = _queueManager.currentTrack;
+      if (track != null) {
+        if (_queueManager.remaining == 0) {
+          await _relatedSongsManager.checkForRelatedSongs(
+            currentMedia: track,
+            remaining: () => _queueManager.remaining,
+            loopMode: loopMode.value,
+            forceDiscovery: true,
+          );
+        } else {
+          _relatedSongsManager
+              .checkForRelatedSongs(
+                currentMedia: track,
+                remaining: () => _queueManager.remaining,
+                loopMode: loopMode.value,
+                forceDiscovery: true,
+              )
+              .ignore();
+        }
+      }
+    }
+    await _internalSkipToNext();
+  }
+
+  void _recordPotentialSkip() {
+    final track = _queueManager.currentTrack;
+    if (track == null || !engine.playing) return;
+    final pos = engine.position;
+    final totalMs = track.durationMs?.toInt() ?? 0;
+    final nearEnd = totalMs > 0 && pos.inMilliseconds >= totalMs - 8000;
+    if (pos.inSeconds >= 1 && pos.inSeconds < 12 && !nearEnd) {
+      SkipFeedbackStore.recordSkip(track).ignore();
+    }
   }
 
   Future<void> _internalSkipToNext() async {

@@ -1,8 +1,6 @@
-// ignore_for_file: public_member_api_docs, sort_constructors_first
-import 'package:Bloomee/screens/widgets/record_panel.dart';
-import 'package:flutter/material.dart';
-
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
+import 'package:flutter/material.dart';
 import 'package:icons_plus/icons_plus.dart';
 
 class PlayPauseButton extends StatelessWidget {
@@ -18,6 +16,7 @@ class PlayPauseButton extends StatelessWidget {
     this.onPause,
     this.isPlaying = false,
   });
+
   void _togglePlayPause() {
     if (isPlaying) {
       onPause?.call();
@@ -30,18 +29,28 @@ class PlayPauseButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
-        : const Duration(milliseconds: 200);
+        : const Duration(milliseconds: 220);
 
-    return GestureDetector(
+    return AfterglowPressSurface(
       onTap: _togglePlayPause,
+      pressScale: 0.90,
       child: AnimatedContainer(
         duration: duration,
         curve: Curves.easeOutCubic,
         decoration: silver
-            ? silverDisc
+            ? AppTheme.glassPill(radius: 999, active: isPlaying)
             : BoxDecoration(
                 shape: BoxShape.circle,
-                color: isPlaying ? const Color(0xFFCCC8FF) : Colors.white),
+                color: isPlaying ? AppTheme.accentColor1 : Colors.white,
+                boxShadow: [
+                  BoxShadow(
+                    color: (isPlaying ? AppTheme.accentColor1 : Colors.white)
+                        .withValues(alpha: 0.28),
+                    blurRadius: 16,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
         width: size,
         height: size,
         child: Center(
@@ -50,8 +59,8 @@ class PlayPauseButton extends StatelessWidget {
             switchInCurve: Curves.easeOutCubic,
             switchOutCurve: Curves.easeInCubic,
             transitionBuilder: (child, animation) {
-              return RotationTransition(
-                turns: Tween<double>(begin: 0.5, end: 1.0).animate(
+              return ScaleTransition(
+                scale: Tween<double>(begin: 0.82, end: 1.0).animate(
                   CurvedAnimation(
                     parent: animation,
                     curve: Curves.easeOutCubic,
@@ -67,14 +76,14 @@ class PlayPauseButton extends StatelessWidget {
                 ? Icon(
                     FontAwesome.pause_solid,
                     key: const ValueKey('pause'),
-                    size: size * 0.5,
-                    color: Default_Theme.themeColor,
+                    size: size * 0.42,
+                    color: silver ? Colors.white : AppTheme.themeColor,
                   )
                 : Icon(
                     MingCute.play_fill,
                     key: const ValueKey('play'),
-                    size: size * 0.5,
-                    color: Default_Theme.themeColor,
+                    size: size * 0.46,
+                    color: silver ? Colors.white : AppTheme.themeColor,
                   ),
           ),
         ),

@@ -1,4 +1,4 @@
-import 'package:Bloomee/core/theme/liquid_surface.dart';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 // ignore_for_file: public_member_api_docs, sort_constructors_first
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -218,7 +218,7 @@ class _SearchScreenState extends State<SearchScreen> {
           _closeSuggestionPanel();
         },
         child: Scaffold(
-          backgroundColor: Default_Theme.themeColor,
+          backgroundColor: Colors.transparent,
           // The shell no longer resizes for the keyboard (ShellBranchContainer
           // passes this tab the uncovered part of the inset), so resize here.
           resizeToAvoidBottomInset: true,
@@ -235,6 +235,12 @@ class _SearchScreenState extends State<SearchScreen> {
                       controller: _scrollController,
                       physics: const BouncingScrollPhysics(),
                       slivers: [
+                        const SliverToBoxAdapter(
+                          child: AfterglowHeader(
+                            title: 'Search',
+                            padding: EdgeInsets.fromLTRB(16, 14, 16, 4),
+                          ),
+                        ),
                         _FloatingSearchBarSliver(
                           textEditingController: _textEditingController,
                           searchFocusNode: _searchFocusNode,
@@ -349,7 +355,29 @@ class _FloatingSearchBarSliver extends StatelessWidget {
       toolbarHeight: 70,
       title: Focus(
         onKeyEvent: handleKeyEvent,
-        child: LiquidSurface(
+        child: DecoratedBox(
+          // Translucent frosted obsidian glass without a nested BackdropFilter
+          // shader so tab switches away from Search never stall Impeller or
+          // ghost the search bar over Library.
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(color: const Color(0x36FFFFFF), width: 1),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Color(0x881A1424),
+                Color(0x70100C16),
+              ],
+            ),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x38000000),
+                blurRadius: 18,
+                offset: Offset(0, 8),
+              ),
+            ],
+          ),
           child: SizedBox(
             height: 52,
             child: Row(

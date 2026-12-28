@@ -2,6 +2,8 @@ package ls.bloomee.musicplayer
 
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.os.Build
@@ -22,6 +24,9 @@ class MainActivity : AudioServiceActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var channel: MethodChannel? = null
+    private var budsChannel: MethodChannel? = null
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var audioManagerRef: AudioManager? = null
     private val errors = ConcurrentLinkedQueue<String>()
     private val sharedTexts = ConcurrentLinkedQueue<String>()
 
@@ -60,6 +65,25 @@ class MainActivity : AudioServiceActivity() {
                 }
             }
         val audio = applicationContext.getSystemService(AUDIO_SERVICE) as AudioManager
+        audioManagerRef = audio
+        budsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ls.bloomee/buds")
+        budsChannel!!.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "connected" -> result.success(detectBudsPro3(audio))
+                else -> result.notImplemented()
+            }
+        }
+        audioDeviceCallback?.let { runCatching { audio.unregisterAudioDeviceCallback(it) } }
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                main.post { budsChannel?.invokeMethod("changed", detectBudsPro3(audio)) }
+            }
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                main.post { budsChannel?.invokeMethod("changed", detectBudsPro3(audio)) }
+            }
+        }
+        audioDeviceCallback = callback
+        audio.registerAudioDeviceCallback(callback, main)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ls.bloomee/spatial")
             .setMethodCallHandler { call, result ->
                 if (call.method == "openBluetooth") {
@@ -126,6 +150,37 @@ class MainActivity : AudioServiceActivity() {
             }
         }
         receive(intent)
+    }
+
+    override fun onDestroy() {
+        audioDeviceCallback?.let { cb ->
+            audioManagerRef?.let { mgr -> runCatching { mgr.unregisterAudioDeviceCallback(cb) } }
+        }
+        audioDeviceCallback = null
+        super.onDestroy()
+    }
+
+    private fun detectBudsPro3(audio: AudioManager): Map<String, Any?> {
+        val btTypes = buildSet {
+            add(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+            if (Build.VERSION.SDK_INT >= 31) {
+                add(AudioDeviceInfo.TYPE_BLE_HEADSET)
+                add(AudioDeviceInfo.TYPE_BLE_SPEAKER)
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                add(AudioDeviceInfo.TYPE_BLE_BROADCAST)
+            }
+        }
+        val outputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        for (device in outputs) {
+            if (!btTypes.contains(device.type)) continue
+            val name = device.productName?.toString()?.trim().orEmpty()
+            val lower = name.lowercase()
+            if (lower.contains("buds pro 3") || lower.contains("oneplus buds")) {
+                return mapOf("connected" to true, "name" to name)
+            }
+        }
+        return mapOf("connected" to false, "name" to null)
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -1,14 +1,88 @@
+import 'dart:convert';
 import 'dart:developer';
+
 import 'package:Bloomee/core/models/exported.dart';
 import 'package:Bloomee/plugins/utils/media_id.dart';
-import 'package:Bloomee/services/db/db_provider.dart';
 import 'package:Bloomee/services/db/dao/history_dao.dart';
 import 'package:Bloomee/services/db/dao/playlist_dao.dart';
+import 'package:Bloomee/services/db/dao/settings_dao.dart';
 import 'package:Bloomee/services/db/dao/track_dao.dart';
+import 'package:Bloomee/services/db/db_provider.dart';
 import 'package:Bloomee/services/db/mappers/media_item_mapper.dart';
-import 'package:Bloomee/src/rust/api/plugin/commands.dart';
 import 'package:Bloomee/services/plugin/plugin_service.dart';
+import 'package:Bloomee/src/rust/api/plugin/commands.dart';
 import 'taste.dart';
+
+/// Persists lightweight negative skip feedback (tracks skipped within `< 12s`)
+/// so the local recommendation model adapts quickly without banning tracks forever.
+class SkipFeedbackStore {
+  SkipFeedbackStore._();
+
+  static const String _prefKey = 'rec.skipFeedback.v1';
+  static const int _maxEntries = 120;
+  static final List<(Track, DateTime)> _memory = [];
+  static bool _loaded = false;
+
+  static Future<List<(Track, DateTime)>> load() async {
+    if (_loaded) return List.of(_memory);
+    _loaded = true;
+    try {
+      final raw = await SettingsDAO(DBProvider.db).getSettingStr(_prefKey);
+      if (raw == null || raw.isEmpty) return [];
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      final cutoff = DateTime.now().subtract(const Duration(days: 14));
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final id = item['id'] as String?;
+        final title = item['title'] as String? ?? '';
+        final artist = item['artist'] as String? ?? '';
+        final ts = item['ts'] as int?;
+        if (id == null || ts == null) continue;
+        final time = DateTime.fromMillisecondsSinceEpoch(ts);
+        if (time.isBefore(cutoff)) continue;
+        _memory.add((
+          Track(
+            id: id,
+            title: title,
+            artists: artist.isEmpty
+                ? const []
+                : [ArtistSummary(id: artist, name: artist)],
+            thumbnail: const Artwork(url: '', layout: ImageLayout.square),
+            isExplicit: false,
+          ),
+          time,
+        ));
+      }
+    } catch (_) {
+      // Ignore corrupt skip history cleanly.
+    }
+    return List.of(_memory);
+  }
+
+  static Future<void> recordSkip(Track track) async {
+    if (track.id.isEmpty) return;
+    _loaded = true;
+    _memory.insert(0, (track, DateTime.now()));
+    if (_memory.length > _maxEntries) {
+      _memory.removeRange(_maxEntries, _memory.length);
+    }
+    try {
+      final payload = jsonEncode([
+        for (final (t, time) in _memory)
+          {
+            'id': t.id,
+            'title': t.title,
+            'artist': t.artists.isEmpty ? '' : t.artists.first.name,
+            'ts': time.millisecondsSinceEpoch,
+          }
+      ]);
+      await SettingsDAO(DBProvider.db).putSettingStr(_prefKey, payload);
+    } catch (_) {
+      // Best-effort persistence only.
+    }
+  }
+}
 
 Future<Taste> loadTaste() async {
   final now = DateTime.now();
@@ -16,16 +90,22 @@ Future<Taste> loadTaste() async {
     final db = DBProvider.db;
     final tracks = TrackDAO(db);
     final lists = PlaylistDAO(db, tracks);
-    final rows = await HistoryDAO(db, tracks).getRawHistory(limit: 160);
+    final rows = await HistoryDAO(db, tracks).getRawHistory(limit: 220);
     final liked = await lists.getPlaylistByName(PlaylistDAO.likedPlaylist);
     final likes = liked == null
         ? <Track>[]
         : await lists.loadTracksPage(liked.id, offset: 0, limit: 300);
-    return Taste([
-      for (final row in rows)
-        if (row.track.value != null)
-          (trackDBToTrack(row.track.value!), row.playedAt)
-    ], likes, now);
+    final skips = await SkipFeedbackStore.load();
+    return Taste(
+      [
+        for (final row in rows)
+          if (row.track.value != null)
+            (trackDBToTrack(row.track.value!), row.playedAt)
+      ],
+      likes,
+      now,
+      skips: skips,
+    );
   } catch (e) {
     log('Listening profile unavailable', name: 'PersonalMix');
     return Taste([], [], now);

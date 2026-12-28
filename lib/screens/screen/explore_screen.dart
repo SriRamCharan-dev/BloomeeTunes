@@ -1,6 +1,7 @@
-import 'package:Bloomee/core/theme/liquid_surface.dart';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'dart:developer';
 import 'package:Bloomee/services/recommendations/personal_mix.dart';
+import 'package:Bloomee/services/recommendations/taste.dart';
 
 import 'package:Bloomee/blocs/explore/cubit/explore_cubits.dart';
 import 'package:Bloomee/blocs/internet_connectivity/cubit/connectivity_cubit.dart';
@@ -22,9 +23,6 @@ import 'package:Bloomee/screens/screen/home/media_shelf.dart';
 import 'package:Bloomee/screens/screen/home/track_shelf.dart';
 import 'package:Bloomee/screens/screen/home_views/notification_view.dart';
 import 'package:Bloomee/screens/screen/home_views/recents_view.dart';
-import 'package:Bloomee/screens/screen/home_views/setting_view.dart';
-import 'package:Bloomee/screens/screen/home_views/setting_views/about.dart';
-import 'package:Bloomee/screens/screen/home_views/timer_view.dart';
 import 'package:Bloomee/screens/widgets/feed_card.dart';
 import 'package:Bloomee/screens/widgets/sign_board_widget.dart';
 import 'package:badges/badges.dart' as badges;
@@ -186,58 +184,61 @@ class _ExploreScreenState extends State<ExploreScreen> {
         ),
       ],
       child: Scaffold(
-        backgroundColor: Default_Theme.themeColor,
+        backgroundColor: Colors.transparent,
         body: SafeArea(
-          bottom: false,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final m = HomeMetrics(
-                width: constraints.maxWidth,
-                screenHeight: MediaQuery.sizeOf(context).height,
-              );
-              return RefreshIndicator(
-                color: Default_Theme.accentColor2,
-                backgroundColor: Default_Theme.themeColor,
-                onRefresh: _refresh,
-                child: CustomScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(
-                      parent: ClampingScrollPhysics()),
-                  slivers: [
-                    const CustomDiscoverBar(),
-                    const SliverToBoxAdapter(child: HomeFeedCard()),
-                    SliverToBoxAdapter(child: ChartCarousel(metrics: m)),
-                    SliverToBoxAdapter(
-                        child: FutureBuilder<List<Track>>(
-                            future: _mix,
-                            builder: (context, snapshot) {
-                              final tracks = snapshot.data;
-                              if (_mix == null ||
-                                  tracks == null ||
-                                  tracks.isEmpty) {
-                                return const SizedBox.shrink();
-                              }
-                              return Padding(
-                                  padding: _trackShelfSpacing,
-                                  child: HomeTrackShelf(
-                                      label: 'My Mix',
-                                      queueTitle: 'My Mix',
-                                      tracks: tracks,
-                                      metrics: m));
-                            })),
-                    SliverToBoxAdapter(child: _RecentlyShelf(metrics: m)),
-                    SliverToBoxAdapter(
-                      child: _LastFmShelf(future: _lastFm, metrics: m),
+              bottom: false,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final m = HomeMetrics(
+                    width: constraints.maxWidth,
+                    screenHeight: MediaQuery.sizeOf(context).height,
+                  );
+                  return RefreshIndicator(
+                    color: Default_Theme.accentColor1,
+                    backgroundColor: const Color(0xFF191422),
+                    onRefresh: _refresh,
+                    child: CustomScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(
+                          parent: ClampingScrollPhysics()),
+                      slivers: [
+                        const CustomDiscoverBar(),
+                        SliverToBoxAdapter(child: ChartCarousel(metrics: m)),
+                        SliverToBoxAdapter(
+                            child: FutureBuilder<List<Track>>(
+                                future: _mix,
+                                builder: (context, snapshot) {
+                                  final tracks = snapshot.data;
+                                  if (_mix == null ||
+                                      tracks == null ||
+                                      tracks.isEmpty) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return Padding(
+                                      padding: _trackShelfSpacing,
+                                      child: HomeTrackShelf(
+                                          label: 'My Mix',
+                                          eyebrow: DayPart.of(DateTime.now())
+                                              .label
+                                              .toUpperCase(),
+                                          queueTitle: 'My Mix',
+                                          tracks: tracks,
+                                          metrics: m));
+                                })),
+                        SliverToBoxAdapter(child: _RecentlyShelf(metrics: m)),
+                        SliverToBoxAdapter(
+                          child: _LastFmShelf(future: _lastFm, metrics: m),
+                        ),
+                        _HomeSections(bloc: _home, metrics: m),
+                        const SliverToBoxAdapter(child: HomeFeedCard()),
+                        SliverPadding(
+                            padding: EdgeInsets.only(
+                                bottom: MediaQuery.paddingOf(context).bottom + 185)),
+                      ],
                     ),
-                    _HomeSections(bloc: _home, metrics: m),
-                    SliverPadding(
-                        padding: EdgeInsets.only(
-                            bottom: MediaQuery.paddingOf(context).bottom + 32)),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
+                  );
+                },
+              ),
+            ),
       ),
     );
   }
@@ -424,73 +425,13 @@ class CustomDiscoverBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return SliverAppBar(
-      floating: true,
-      toolbarHeight: 72,
-      elevation: 0,
-      scrolledUnderElevation: 0,
-      backgroundColor: Colors.transparent,
-      surfaceTintColor: Colors.transparent,
-      flexibleSpace: const DecoratedBox(
-          decoration: BoxDecoration(
-              gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-            AppTheme.themeColor,
-            Color(0xEC0C0D13),
-            Color(0x000C0D13)
-          ],
-                  stops: [
-            0,
-            0.63,
-            1
-          ]))),
-      title: Row(children: [
-        Expanded(
-            child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(l10n.exploreDiscover,
-                        style: AppTheme.primaryTextStyle.copyWith(
-                            fontSize: 36,
-                            letterSpacing: -1.3,
-                            color: Colors.white))))),
-        const SizedBox(width: 8),
-        LiquidSurface(
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-          const NotificationIcon(),
-          IconButton(
-              tooltip: l10n.settingsTitle,
-              icon: const Icon(Icons.settings_outlined, size: 22),
-              onPressed: () => Navigator.push(context,
-                  MaterialPageRoute(builder: (_) => const SettingsView()))),
-          PopupMenuButton<Widget>(
-            icon: const Icon(Icons.more_horiz_rounded),
-            position: PopupMenuPosition.under,
-            onSelected: (page) => Navigator.push(
-                context, MaterialPageRoute(builder: (_) => page)),
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                  value: const TimerView(),
-                  child: Row(children: [
-                    const Icon(MingCute.stopwatch_line),
-                    const SizedBox(width: 12),
-                    Flexible(child: Text(l10n.timerTitle))
-                  ])),
-              PopupMenuItem(
-                  value: const About(),
-                  child: Row(children: [
-                    const Icon(MingCute.flower_4_fill),
-                    const SizedBox(width: 12),
-                    Flexible(child: Text(l10n.settingsAbout))
-                  ])),
-            ],
-          ),
-        ])),
-      ]),
+    // Pure Afterglow Listen Now header — all Settings, Notifications, Timer,
+    // and About controls live cleanly inside the dedicated Settings tab.
+    return const SliverToBoxAdapter(
+      child: AfterglowHeader(
+        title: 'Listen Now',
+        padding: EdgeInsets.fromLTRB(16, 14, 16, 10),
+      ),
     );
   }
 }
@@ -521,7 +462,7 @@ class NotificationIcon extends StatelessWidget {
             ),
           ),
           badgeStyle: const badges.BadgeStyle(
-            badgeColor: Color(0xFF6556B9),
+            badgeColor: Color(0xFFB84D6E),
             padding: EdgeInsets.all(4.5),
           ),
           position: badges.BadgePosition.topEnd(top: -6, end: -6),

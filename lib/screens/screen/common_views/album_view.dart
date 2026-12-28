@@ -1,5 +1,6 @@
 // ignore_for_file: public_member_api_docs, sort_constructors_first
-import 'dart:ui';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
+import 'package:Bloomee/core/theme/ambient_field.dart';
 import 'package:Bloomee/screens/widgets/record_panel.dart';
 
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
@@ -189,18 +190,12 @@ class _AlbumViewState extends State<AlbumView> {
       leading: Padding(
         padding: const EdgeInsets.only(left: 16.0),
         child: Center(
-          child: IconButton(
-            icon: Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: Default_Theme.themeColor.withValues(alpha: 0.5),
-                shape: BoxShape.circle,
-                border: Border.all(
-                    color: Default_Theme.primaryColor1.withValues(alpha: 0.15)),
-              ),
-              child: const Icon(Icons.arrow_back_rounded,
-                  color: Default_Theme.primaryColor1, size: 20),
-            ),
+          child: AfterglowIconButton(
+            icon: Icons.arrow_back_rounded,
+            size: 42,
+            iconSize: 20,
+            glassPill: true,
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
             onPressed: () => Navigator.pop(context),
           ),
         ),
@@ -222,33 +217,10 @@ class _AlbumViewState extends State<AlbumView> {
                 '';
           },
           builder: (context, imageUrl) {
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                // ImageFiltered avoids the extreme performance penalty of BackdropFilter
-                ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 80, sigmaY: 80),
-                  child: LoadImageCached(
-                    imageUrl: imageUrl,
-                    fallbackUrl: _album.thumbnail?.url,
-                    fit: BoxFit.cover,
-                  ),
-                ),
-                Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Default_Theme.themeColor.withValues(alpha: 0.4),
-                        Default_Theme.themeColor.withValues(alpha: 0.9),
-                        Default_Theme.themeColor,
-                      ],
-                      stops: const [0.0, 0.45, 1.0],
-                    ),
-                  ),
-                ),
-              ],
+            return AmbientField(
+              imageUrl: imageUrl,
+              fallbackUrl: _album.thumbnail?.url,
+              intensity: 1.0,
             );
           },
         ),
@@ -334,38 +306,60 @@ class _AlbumViewState extends State<AlbumView> {
                     delegate: SliverChildBuilderDelegate(
                       (context, index) {
                         final song = tracks[index];
-                        return ColoredBox(
-                            color: mobile
-                                ? const Color(0xff515155)
-                                : Colors.transparent,
-                            child: AnimatedListItem(
-                              index: index,
-                              child: SongCardWidget(
-                                index: index + 1,
-                                albumRow: mobile,
-                                trailing: mobile
-                                    ? _TrackBookmark(
-                                        key: ValueKey(song.id), track: song)
-                                    : null,
-                                song: song,
-                                onOptionsTap: () => showMoreBottomSheet(
-                                  context,
-                                  song,
-                                  showDelete: false,
-                                  showSinglePlay: true,
+                        final isLast = index == tracks.length - 1;
+                        return DecoratedBox(
+                          decoration: mobile
+                              ? const BoxDecoration(
+                                  color: Color(0x2E0B090E),
+                                )
+                              : const BoxDecoration(),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: mobile ? 10 : 0,
                                 ),
-                                onTap: () => context
-                                    .read<BloomeePlayerCubit>()
-                                    .bloomeePlayer
-                                    .loadPlaylist(
-                                      Playlist(
-                                          tracks: tracks,
-                                          title: albumSummary.title),
-                                      doPlay: true,
-                                      idx: index,
+                                child: AnimatedListItem(
+                                  index: index,
+                                  child: SongCardWidget(
+                                    index: index + 1,
+                                    albumRow: mobile,
+                                    trailing: mobile
+                                        ? _TrackBookmark(
+                                            key: ValueKey(song.id), track: song)
+                                        : null,
+                                    song: song,
+                                    onOptionsTap: () => showMoreBottomSheet(
+                                      context,
+                                      song,
+                                      showDelete: false,
+                                      showSinglePlay: true,
                                     ),
+                                    onTap: () => context
+                                        .read<BloomeePlayerCubit>()
+                                        .bloomeePlayer
+                                        .loadPlaylist(
+                                          Playlist(
+                                              tracks: tracks,
+                                              title: albumSummary.title),
+                                          doPlay: true,
+                                          idx: index,
+                                        ),
+                                  ),
+                                ),
                               ),
-                            ));
+                              if (mobile && !isLast)
+                                const Divider(
+                                  height: 1,
+                                  thickness: 0.7,
+                                  indent: 56,
+                                  endIndent: 20,
+                                  color: Color(0x18FFFFFF),
+                                ),
+                            ],
+                          ),
+                        );
                       },
                       childCount: tracks.length,
                       addRepaintBoundaries:
@@ -531,24 +525,24 @@ class _AlbumHeaderContent extends StatelessWidget {
                                     fontSize: 16, color: Colors.white))),
                     ])),
                 const SizedBox(width: 12),
-                DecoratedBox(
-                    decoration: silverDisc,
-                    child: IconButton(
-                      tooltip: l10n.playlistPlay,
-                      iconSize: 40,
-                      padding: const EdgeInsets.all(12),
-                      icon: const Icon(Icons.play_arrow_rounded),
-                      color: Colors.black,
-                      onPressed: tracks.isEmpty
-                          ? null
-                          : () => context
-                              .read<BloomeePlayerCubit>()
-                              .bloomeePlayer
-                              .loadPlaylist(
-                                  Playlist(tracks: tracks, title: title),
-                                  doPlay: true,
-                                  idx: 0),
-                    )),
+                AfterglowIconButton(
+                  icon: Icons.play_arrow_rounded,
+                  tooltip: l10n.playlistPlay,
+                  size: 56,
+                  iconSize: 32,
+                  glassPill: true,
+                  active: tracks.isNotEmpty,
+                  color: Colors.white,
+                  onPressed: tracks.isEmpty
+                      ? null
+                      : () => context
+                          .read<BloomeePlayerCubit>()
+                          .bloomeePlayer
+                          .loadPlaylist(
+                              Playlist(tracks: tracks, title: title),
+                              doPlay: true,
+                              idx: 0),
+                ),
               ]),
               Row(children: [
                 Expanded(
@@ -560,17 +554,21 @@ class _AlbumHeaderContent extends StatelessWidget {
                       tooltip: l10n.tooltipOpenOriginalLink,
                       onPressed: () => launchUrl(Uri.parse(url!),
                           mode: LaunchMode.externalApplication),
-                      icon: const Icon(Icons.open_in_new_rounded, size: 20)),
+                      icon: const Icon(Icons.open_in_new_rounded,
+                          size: 20, color: Colors.white70)),
                 IconButton(
                     tooltip: isSaved
                         ? l10n.tooltipRemoveFromLibrary
                         : l10n.tooltipSaveToLibrary,
                     onPressed: onToggleSave,
-                    icon: Icon(isSaved
-                        ? Icons.favorite_rounded
-                        : Icons.favorite_outline_rounded)),
+                    icon: Icon(
+                      isSaved
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_outline_rounded,
+                      color: isSaved ? AppTheme.accentColor1 : Colors.white,
+                    )),
               ]),
-              const Divider(height: 1, color: Colors.white24),
+              const Divider(height: 1, color: Color(0x22FFFFFF)),
             ])),
       ]);
     }
@@ -734,36 +732,28 @@ class _PremiumPlayButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: isEmpty ? null : onTap,
-        borderRadius: BorderRadius.circular(30),
-        splashColor: Default_Theme.accentColor2.withValues(alpha: 0.2),
-        child: Container(
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 28),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(30),
-            color: Default_Theme.accentColor2.withValues(alpha: 0.1),
-            border: Border.all(color: Default_Theme.accentColor2, width: 1.5),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(MingCute.play_fill,
-                  size: 20, color: Default_Theme.accentColor2),
-              const SizedBox(width: 8),
-              Text(
-                AppLocalizations.of(context)!.chartPlay,
-                style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: Default_Theme.accentColor2),
-              ),
-            ],
-          ),
+    return AfterglowPressSurface(
+      onTap: isEmpty ? null : onTap,
+      enabled: !isEmpty,
+      child: Container(
+        height: 44,
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        decoration: AppTheme.glassPill(radius: 999, active: !isEmpty),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(MingCute.play_fill, size: 20, color: Colors.white),
+            const SizedBox(width: 8),
+            Text(
+              AppLocalizations.of(context)!.chartPlay,
+              style: const TextStyle(
+                  fontFamily: 'Unageo',
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white),
+            ),
+          ],
         ),
       ),
     );
@@ -785,40 +775,14 @@ class _PremiumCircularButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(25),
-          child: Container(
-            height: 44,
-            width: 44,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: isActive
-                  ? Default_Theme.accentColor2.withValues(alpha: 0.15)
-                  : Default_Theme.primaryColor1.withValues(alpha: 0.05),
-              border: Border.all(
-                color: isActive
-                    ? Default_Theme.accentColor2.withValues(alpha: 0.5)
-                    : Default_Theme.primaryColor1.withValues(alpha: 0.15),
-                width: 1.5,
-              ),
-            ),
-            child: Center(
-              child: Icon(
-                icon,
-                color: isActive
-                    ? Default_Theme.accentColor2
-                    : Default_Theme.primaryColor1,
-                size: 20,
-              ),
-            ),
-          ),
-        ),
-      ),
+    return AfterglowIconButton(
+      icon: icon,
+      tooltip: tooltip,
+      size: 44,
+      iconSize: 20,
+      glassPill: true,
+      active: isActive,
+      onPressed: onTap,
     );
   }
 }
@@ -859,7 +823,7 @@ class _TrackBookmarkState extends State<_TrackBookmark> {
             icon: Icon(
                 saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
                 size: 22,
-                color: Colors.white),
+                color: saved ? AppTheme.accentColor1 : Colors.white70),
           );
         });
   }

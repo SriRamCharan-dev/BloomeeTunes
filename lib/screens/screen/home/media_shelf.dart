@@ -222,30 +222,69 @@ class _HomeMediaCardState extends State<HomeMediaCard> {
               duration: const Duration(milliseconds: 120),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(15),
-                    child: ColoredBox(
-                      // Tint behind the cover while it loads.
-                      color:
-                          Default_Theme.primaryColor1.withValues(alpha: 0.05),
-                      child: LoadImageCached(
-                        imageUrl: card.image,
-                        fallbackUrl: card.fallback,
-                        width: size,
-                        height: size,
+                  Container(
+                    width: size,
+                    height: size,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(17),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.14),
+                        width: 0.9,
+                      ),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x44000000),
+                          blurRadius: 18,
+                          offset: Offset(0, 7),
+                        ),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ColoredBox(
+                            color: Default_Theme.primaryColor1
+                                .withValues(alpha: 0.05),
+                            child: LoadImageCached(
+                              imageUrl: card.image,
+                              fallbackUrl: card.fallback,
+                              width: size,
+                              height: size,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                          Positioned(
+                            right: 8,
+                            bottom: 8,
+                            child: Container(
+                              width: 30,
+                              height: 30,
+                              decoration: AppTheme.glassPill(radius: 999),
+                              child: const Icon(
+                                Icons.play_arrow_rounded,
+                                color: Colors.white,
+                                size: 17,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 7),
                   SizedBox(
-                    height: 32,
+                    width: size,
+                    height: 33,
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           card.title,
-                          textAlign: TextAlign.center,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: _titleStyle,
@@ -253,7 +292,6 @@ class _HomeMediaCardState extends State<HomeMediaCard> {
                         const SizedBox(height: 2),
                         Text(
                           card.subtitle,
-                          textAlign: TextAlign.center,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: _subtitleStyle,
@@ -271,18 +309,19 @@ class _HomeMediaCardState extends State<HomeMediaCard> {
   }
 
   static const _titleStyle = TextStyle(
-    fontFamily: 'Gilroy',
-    fontSize: 13,
-    fontWeight: FontWeight.bold,
-    color: Default_Theme.primaryColor1,
-    height: 1.1,
+    fontFamily: 'Unageo',
+    fontSize: 13.5,
+    fontWeight: FontWeight.w700,
+    letterSpacing: -0.25,
+    color: AppTheme.primaryColor1,
+    height: 1.15,
   );
-  static final _subtitleStyle = TextStyle(
+  static const _subtitleStyle = TextStyle(
     fontFamily: 'Gilroy',
-    fontSize: 11,
-    fontWeight: FontWeight.bold,
-    color: Default_Theme.primaryColor1.withValues(alpha: 0.62),
-    height: 1.1,
+    fontSize: 11.5,
+    fontWeight: FontWeight.w500,
+    color: AppTheme.primaryColor2,
+    height: 1.15,
   );
 }
 

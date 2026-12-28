@@ -17,6 +17,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
+import 'package:Bloomee/screens/screen/local_music_screen.dart';
+import 'package:Bloomee/screens/screen/offline_screen.dart';
 import 'package:Bloomee/blocs/library/cubit/library_items_cubit.dart';
 import 'package:Bloomee/core/constants/route_paths.dart';
 import 'package:Bloomee/screens/widgets/create_playlist_bottomsheet.dart';
@@ -140,7 +143,7 @@ class _LibraryScreenViewState extends State<_LibraryScreenView> {
 
   Widget _buildScaffold(BuildContext context) {
     return Scaffold(
-      backgroundColor: Default_Theme.themeColor,
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         child: BlocBuilder<LibraryItemsCubit, LibraryItemsState>(
           builder: (context, itemsState) {
@@ -194,6 +197,32 @@ class _LibraryScreenViewState extends State<_LibraryScreenView> {
                   physics: const BouncingScrollPhysics(),
                   slivers: [
                     customDiscoverBar(context),
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: AfterglowSelectionPillRail(
+                          labels: const ['Playlists', 'Local', 'Offline'],
+                          selectedIndex: 0,
+                          onSelected: (idx) {
+                            if (idx == 1) {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const LocalMusicScreen(),
+                                ),
+                              );
+                            } else if (idx == 2) {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const OfflineScreen(),
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                    ),
                     if (_isSearching)
                       SliverToBoxAdapter(
                         child: _buildSearchBar(),
@@ -358,20 +387,57 @@ class _LibraryScreenViewState extends State<_LibraryScreenView> {
   SliverAppBar customDiscoverBar(BuildContext context) {
     return SliverAppBar(
       floating: true,
-      pinned: false, // Set to false if you don't want it to stick at the top
-      surfaceTintColor: Default_Theme.themeColor,
-      backgroundColor: Default_Theme.themeColor,
+      pinned: false,
+      toolbarHeight: 74,
+      surfaceTintColor: Colors.transparent,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
       title: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Text(
-            AppLocalizations.of(context)!.libraryTitle,
-            style: Default_Theme.primaryTextStyle.merge(
-              const TextStyle(
-                fontSize: 34,
-                color: Default_Theme.primaryColor1,
-                fontWeight: FontWeight.w700,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AfterglowWaveIcon(size: 15, color: Color(0xFFFFE2EC)),
+                  SizedBox(width: 6),
+                  Text(
+                    'bloomee',
+                    style: TextStyle(
+                      fontFamily: 'Unageo',
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.3,
+                      color: Color(0xFFFFE2EC),
+                    ),
+                  ),
+                  Text(
+                    '.',
+                    style: TextStyle(
+                      fontFamily: 'Unageo',
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.accentColor1,
+                    ),
+                  ),
+                ],
               ),
-            ),
+              Text(
+                AppLocalizations.of(context)!.libraryTitle,
+                style: Default_Theme.primaryTextStyle.merge(
+                  const TextStyle(
+                    fontSize: 34,
+                    letterSpacing: -1.4,
+                    height: 1.12,
+                    color: Default_Theme.primaryColor1,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
           ),
           const Spacer(),
           AnimatedSwitcher(
@@ -397,8 +463,12 @@ class _LibraryScreenViewState extends State<_LibraryScreenView> {
       key: const ValueKey('actions'),
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton(
-          padding: const EdgeInsets.all(8),
+        AfterglowIconButton(
+          icon: _isSearching ? MingCute.close_fill : MingCute.search_line,
+          size: 40,
+          iconSize: 20,
+          glassPill: true,
+          active: _isSearching,
           onPressed: () {
             if (_isSearching) {
               _closeSearch();
@@ -406,22 +476,21 @@ class _LibraryScreenViewState extends State<_LibraryScreenView> {
               _openSearch();
             }
           },
-          icon: Icon(
-            _isSearching ? MingCute.close_fill : MingCute.search_line,
-            size: 24,
-            color: _isSearching
-                ? Default_Theme.accentColor2
-                : Default_Theme.primaryColor1,
-          ),
         ),
-        IconButton(
-          padding: const EdgeInsets.all(8),
+        const SizedBox(width: 8),
+        AfterglowIconButton(
+          icon: MingCute.add_fill,
+          size: 40,
+          iconSize: 20,
+          glassPill: true,
           onPressed: () => createPlaylistDialog(context),
-          icon: const Icon(MingCute.add_fill,
-              size: 25, color: Default_Theme.primaryColor1),
         ),
-        IconButton(
-          padding: const EdgeInsets.all(8),
+        const SizedBox(width: 8),
+        AfterglowIconButton(
+          icon: FontAwesome.file_import_solid,
+          size: 40,
+          iconSize: 17,
+          glassPill: true,
           onPressed: () {
             final importPhase = context.read<ContentImportCubit>().state.phase;
             final isOngoing = importPhase != ImportPhase.idle &&
@@ -436,8 +505,6 @@ class _LibraryScreenViewState extends State<_LibraryScreenView> {
               context.pushNamed(RoutePaths.importMediaFromPlatforms);
             }
           },
-          icon: const Icon(FontAwesome.file_import_solid,
-              size: 22, color: Default_Theme.primaryColor1),
         ),
       ],
     );
@@ -453,21 +520,23 @@ class _DoneButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(right: 4),
-      child: FilledButton(
-        onPressed: onPressed,
-        style: FilledButton.styleFrom(
-          backgroundColor: Default_Theme.primaryColor1,
-          foregroundColor: Default_Theme.themeColor,
-          minimumSize: const Size(0, 34),
+      child: AfterglowPressSurface(
+        onTap: onPressed,
+        child: Container(
+          height: 36,
           padding: const EdgeInsets.symmetric(horizontal: 18),
-          shape: const StadiumBorder(),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          textStyle: Default_Theme.secondoryTextStyle.merge(const TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w700,
-          )),
+          decoration: AppTheme.glassPill(radius: 999, active: true),
+          alignment: Alignment.center,
+          child: Text(
+            AppLocalizations.of(context)!.importDone,
+            style: Default_Theme.secondoryTextStyle.merge(const TextStyle(
+              fontFamily: 'Unageo',
+              color: Colors.white,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+            )),
+          ),
         ),
-        child: Text(AppLocalizations.of(context)!.importDone),
       ),
     );
   }

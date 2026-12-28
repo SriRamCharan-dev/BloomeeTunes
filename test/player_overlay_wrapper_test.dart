@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/blocs/mini_player/mini_player_cubit.dart';
 import 'package:Bloomee/blocs/player_overlay/player_overlay_cubit.dart';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
 import 'package:Bloomee/screens/screen/player_screen.dart';
 import 'package:Bloomee/screens/widgets/player_overlay_wrapper.dart';
@@ -241,6 +242,107 @@ void main() {
     overlay.hidePlayer();
     await tester.pump();
     await finishTransition(tester);
+    expect(find.byType(AudioPlayerView), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('mobile minimize morph stays solid until landing in mini-player',
+      (tester) async {
+    final player = TestMusicPlayer();
+    player.mediaItem.add(player.mediaItem.value!.copyWith(artUri: null));
+    final playerCubit = BloomeePlayerCubit(player);
+    final progress =
+        BehaviorSubject<ProgressBarStreams>.seeded(ProgressBarStreams(
+      position: Duration.zero,
+      duration: const Duration(minutes: 3),
+      buffered: Duration.zero,
+      isPlaying: true,
+    ));
+    playerCubit.progressStreams = progress;
+    final mini = MiniPlayerCubit(playerCubit: playerCubit);
+    final overlay = PlayerOverlayCubit();
+    addTearDown(() async {
+      PlayerMorphAnchors.releaseDragY = 0.0;
+      await mini.close();
+      await playerCubit.close();
+      await overlay.close();
+      await player.closeStreams();
+      await progress.close();
+    });
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 840);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider.value(value: playerCubit),
+          BlocProvider.value(value: mini),
+          BlocProvider.value(value: overlay),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: PlayerOverlayWrapper(
+            child: Scaffold(
+              body: Stack(
+                children: [
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: 84,
+                    height: 72,
+                    child: SizedBox(
+                      key: PlayerMorphAnchors.miniPlayerKey,
+                      child: const Text('MiniDock'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    overlay.showPlayer();
+    await tester.pump();
+    for (var frame = 0; frame < 40; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(find.byType(AudioPlayerView), findsOneWidget);
+
+    PlayerMorphAnchors.releaseDragY = 96.0;
+    overlay.hidePlayer();
+    await tester.pump();
+    expect(PlayerMorphAnchors.releaseDragY, 0.0);
+    // Start ticker at elapsed=0, then advance to 200ms of the 560ms close.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    final midOpacity = tester
+        .widgetList<Opacity>(find.ancestor(
+          of: find.byType(AudioPlayerView),
+          matching: find.byType(Opacity),
+        ))
+        .first
+        .opacity;
+    expect(midOpacity, 1.0);
+    final midClip = tester
+        .widget<ClipPath>(find.ancestor(
+          of: find.byType(AudioPlayerView),
+          matching: find.byType(ClipPath),
+        ))
+        .clipper!
+        .getClip(const Size(400, 840))
+        .getBounds();
+    expect(midClip.top, greaterThan(180));
+    expect(midClip.height, lessThan(600));
+
+    for (var frame = 0; frame < 40; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
     expect(find.byType(AudioPlayerView), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());

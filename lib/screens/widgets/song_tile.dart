@@ -11,6 +11,7 @@ import 'package:Bloomee/screens/widgets/snackbar.dart';
 import 'package:Bloomee/blocs/downloader/cubit/downloader_cubit.dart';
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/core/models/exported.dart' hide MediaItem;
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/screens/widgets/media_metadata_links.dart';
 import 'package:Bloomee/utils/load_image.dart';
@@ -82,16 +83,19 @@ class SongCardWidget extends StatelessWidget {
       margin: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
         color: isPlaying
-            ? Default_Theme.accentColor2.withValues(alpha: 0.08)
+            ? const Color(0x18FFFFFF)
             : Colors.transparent,
+        border: isPlaying
+            ? Border.all(color: const Color(0x28FFB2BE), width: 0.7)
+            : null,
         borderRadius: BorderRadius.circular(14),
       ),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
-          splashColor: Default_Theme.primaryColor1.withValues(alpha: 0.06),
-          highlightColor: Default_Theme.primaryColor1.withValues(alpha: 0.03),
+          splashColor: Colors.transparent,
+          highlightColor: const Color(0x14FFB2BE),
           onTap: onTap,
           onLongPress: onOptionsTap,
           onSecondaryTap: onOptionsTap,
@@ -101,18 +105,28 @@ class SongCardWidget extends StatelessWidget {
               children: [
                 if (albumRow)
                   Container(
-                      width: 24,
-                      height: 24,
+                      width: 26,
+                      height: 26,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white54)),
+                          color: isPlaying
+                              ? Default_Theme.accentColor1.withValues(alpha: 0.16)
+                              : Colors.white.withValues(alpha: 0.06),
+                          border: Border.all(
+                              color: isPlaying
+                                  ? Default_Theme.accentColor1
+                                      .withValues(alpha: 0.72)
+                                  : Colors.white.withValues(alpha: 0.28))),
                       child: isPlaying
-                          ? const Icon(Icons.play_arrow_rounded, size: 16)
+                          ? const Icon(Icons.play_arrow_rounded,
+                              size: 16, color: Default_Theme.accentColor1)
                           : FittedBox(
                               child: Text(index.toString(),
-                                  style: const TextStyle(
-                                      color: Colors.white, fontSize: 12))))
+                                  style: TextStyle(
+                                      color: Colors.white.withValues(alpha: 0.88),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600))))
                 else if (index != null || isPlaying)
                   SizedBox(
                     width: 36,
@@ -177,12 +191,11 @@ class SongCardWidget extends StatelessWidget {
                         curve: Curves.easeOutCubic,
                         style: TextStyle(
                           color: isPlaying
-                              ? Default_Theme.accentColor2
-                              : Colors.white
-                                  .withValues(alpha: albumRow ? 1 : 0.75),
+                              ? Default_Theme.accentColor1
+                              : Default_Theme.primaryColor1,
                           fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: -0.2,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.22,
                           fontFamily:
                               Default_Theme.secondoryTextStyle.fontFamily,
                         ),
@@ -196,21 +209,19 @@ class SongCardWidget extends StatelessWidget {
                           subtitleOverride!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Default_Theme.primaryColor2
-                                .withValues(alpha: 0.65),
+                          style: const TextStyle(
+                            color: Default_Theme.primaryColor2,
                             fontSize: 13,
-                            fontWeight: FontWeight.w400,
+                            fontWeight: FontWeight.w500,
                           ),
                         )
                       else
                         TrackMetadataLinks(
                           track: song,
-                          style: TextStyle(
-                            color: Default_Theme.primaryColor2
-                                .withValues(alpha: 0.65),
+                          style: const TextStyle(
+                            color: Default_Theme.primaryColor2,
                             fontSize: 13,
-                            fontWeight: FontWeight.w400,
+                            fontWeight: FontWeight.w500,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -319,22 +330,17 @@ class _ActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget button = Material(
-      color: Colors.transparent,
-      shape: const CircleBorder(),
-      clipBehavior: Clip.hardEdge,
-      child: InkWell(
-        onTap: onTap,
-        splashColor: Default_Theme.primaryColor1.withValues(alpha: 0.1),
-        highlightColor: Default_Theme.primaryColor1.withValues(alpha: 0.05),
-        child: Padding(
-          padding: const EdgeInsets.all(8.0),
-          child: Icon(
-            icon,
-            size: iconSize,
-            color: iconColor ??
-                Default_Theme.primaryColor1.withValues(alpha: 0.65),
-          ),
+    Widget button = AfterglowPressSurface(
+      onTap: onTap,
+      enabled: onTap != null,
+      pressScale: 0.88,
+      child: Padding(
+        padding: const EdgeInsets.all(8.0),
+        child: Icon(
+          icon,
+          size: iconSize,
+          color: iconColor ??
+              Default_Theme.primaryColor1.withValues(alpha: 0.72),
         ),
       ),
     );

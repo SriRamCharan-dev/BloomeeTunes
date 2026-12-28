@@ -1,5 +1,6 @@
 // ignore_for_file: public_member_api_docs, sort_constructors_first
 import 'dart:io';
+import 'package:Bloomee/utils/artwork_url.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -84,6 +85,7 @@ Widget _buildLocalFileImage({
     fit: fit,
     width: width,
     height: height,
+    filterQuality: FilterQuality.medium,
     errorBuilder: (context, error, stackTrace) =>
         _placeholderImage(placeholderPath, fit),
   );
@@ -172,11 +174,11 @@ class _LoadImageCachedState extends State<LoadImageCached> {
   static final Set<String> _failedImageUrls = <String>{};
 
   /// Compute memCacheWidth based on explicit width + device pixel ratio
-  /// for efficient memory usage while maintaining sharpness.
+  /// for efficient memory usage while maintaining HD sharpness.
   int? get _memCacheWidth {
-    if (widget.width == null) return 500; // sensible default
+    if (widget.width == null) return 1080;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    return (widget.width! * dpr).ceil().clamp(100, 1500);
+    return (widget.width! * dpr).ceil().clamp(120, 1600);
   }
 
   @override
@@ -234,26 +236,66 @@ class _LoadImageCachedState extends State<LoadImageCached> {
       return _placeholderImage(widget.placeholderUrl, widget.fit);
     }
 
-    final primaryUrl = hasPrimary ? widget.imageUrl : widget.fallbackUrl!;
-    final fallbackUrl = hasPrimary && hasFallback ? widget.fallbackUrl : null;
+    final rawPrimary = hasPrimary ? widget.imageUrl.trim() : widget.fallbackUrl!.trim();
+    final upgradedPrimary = upgradeArtworkUrl(
+      rawPrimary,
+      allowSpeculativeYouTube: true,
+    );
+    final rawFallback =
+        hasPrimary && hasFallback ? widget.fallbackUrl!.trim() : null;
+    // Build deduplicated fallback chain: upgraded HD -> original -> caller fallback
+    final candidates = <String>[
+      upgradedPrimary,
+      if (rawPrimary != upgradedPrimary) rawPrimary,
+      if (rawFallback != null &&
+          rawFallback != upgradedPrimary &&
+          rawFallback != rawPrimary)
+        rawFallback,
+    ].where((u) => !_failedImageUrls.contains(u)).toList();
 
-    // Both already known to fail — skip network entirely
-    if (_failedImageUrls.contains(primaryUrl) &&
-        (fallbackUrl == null || _failedImageUrls.contains(fallbackUrl))) {
-      return _placeholderImage(widget.placeholderUrl, widget.fit);
+    if (candidates.isEmpty) {
+      return fallbackFile != null
+          ? _buildLocalFileImage(
+              file: fallbackFile,
+              placeholderPath: widget.placeholderUrl,
+              cacheWidth: _memCacheWidth,
+              fit: widget.fit,
+              width: widget.width,
+              height: widget.height,
+            )
+          : _placeholderImage(widget.placeholderUrl, widget.fit);
     }
 
-    // ── 4. Primary network image ──
+    // ── 4. Primary network image with automatic HD -> original fallback ──
+    return _buildNetworkWithFallback(
+      candidates: candidates,
+      index: 0,
+      fallbackFile: fallbackFile,
+    );
+  }
+
+  Widget _buildNetworkWithFallback({
+    required List<String> candidates,
+    required int index,
+    required File? fallbackFile,
+  }) {
+    final url = candidates[index];
     return CachedNetworkImage(
-      imageUrl: primaryUrl,
+      imageUrl: url,
       width: widget.width,
       height: widget.height,
       memCacheWidth: _memCacheWidth,
-      placeholder: (context, url) => _lazyLoadingPlaceholder(widget.fit),
-      errorWidget: (context, url, error) {
-        _failedImageUrls.add(url);
-
-        // Try local fallback file
+      filterQuality: FilterQuality.medium,
+      placeholder: (context, _) => _lazyLoadingPlaceholder(widget.fit),
+      errorWidget: (context, failedUrl, error) {
+        _failedImageUrls.add(failedUrl);
+        if (index + 1 < candidates.length) {
+          return _buildNetworkWithFallback(
+            candidates: candidates,
+            index: index + 1,
+            fallbackFile: fallbackFile,
+          );
+        }
         if (fallbackFile != null) {
           return _buildLocalFileImage(
             file: fallbackFile,
@@ -264,27 +306,9 @@ class _LoadImageCachedState extends State<LoadImageCached> {
             height: widget.height,
           );
         }
-
-        // Try network fallback
-        if (fallbackUrl == null || _failedImageUrls.contains(fallbackUrl)) {
-          return _placeholderImage(widget.placeholderUrl, widget.fit);
-        }
-
-        return CachedNetworkImage(
-          imageUrl: fallbackUrl,
-          width: widget.width,
-          height: widget.height,
-          memCacheWidth: _memCacheWidth,
-          placeholder: (context, url) => _lazyLoadingPlaceholder(widget.fit),
-          errorWidget: (context, url, error) {
-            _failedImageUrls.add(url);
-            return _placeholderImage(widget.placeholderUrl, widget.fit);
-          },
-          fadeInDuration: const Duration(milliseconds: 300),
-          fit: widget.fit,
-        );
+        return _placeholderImage(widget.placeholderUrl, widget.fit);
       },
-      fadeInDuration: const Duration(milliseconds: 300),
+      fadeInDuration: const Duration(milliseconds: 240),
       fit: widget.fit,
     );
   }

@@ -8,6 +8,7 @@ import 'package:Bloomee/services/player/android_spatial.dart';
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/blocs/settings_cubit/cubit/settings_cubit.dart';
 import 'package:Bloomee/core/constants/setting_keys.dart';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
 import 'package:Bloomee/screens/screen/home_views/setting_views/custom_switch.dart';
@@ -293,10 +294,18 @@ class _EqualizerViewState extends State<EqualizerView>
         backgroundColor: Colors.transparent,
         elevation: 0,
         centerTitle: true,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded,
-              color: Colors.white, size: 22),
-          onPressed: () => Navigator.of(context).pop(),
+        leading: Padding(
+          padding: const EdgeInsets.only(left: 10),
+          child: Center(
+            child: AfterglowIconButton(
+              icon: Icons.arrow_back_rounded,
+              size: 40,
+              iconSize: 20,
+              glassPill: true,
+              tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ),
         ),
         title: Text(l10n.eqTitle,
             style: const TextStyle(
@@ -305,12 +314,15 @@ class _EqualizerViewState extends State<EqualizerView>
                 fontWeight: FontWeight.w700)),
         actions: [
           if (isBuiltinMode)
-            IconButton(
-              icon: Icon(Icons.refresh_rounded,
-                  color: Colors.white.withValues(alpha: 0.8), size: 22),
+            AfterglowIconButton(
+              icon: Icons.refresh_rounded,
+              size: 40,
+              iconSize: 20,
+              glassPill: true,
+              color: Colors.white.withValues(alpha: 0.9),
               onPressed: _resetEQ,
             ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 12),
         ],
       ),
       body: FadeTransition(

@@ -1,3 +1,4 @@
+import 'package:Bloomee/core/theme/ambient_field.dart';
 import 'package:Bloomee/core/theme/liquid_surface.dart';
 import 'package:Bloomee/blocs/player_overlay/player_overlay_cubit.dart';
 import 'package:Bloomee/screens/widgets/player_overlay_wrapper.dart';
@@ -86,8 +87,14 @@ class GlobalFooter extends StatelessWidget {
             if (didPop) return;
             await _handleHardwareBackPress(context);
           },
-          child: Scaffold(
-              backgroundColor: Default_Theme.themeColor,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              const Positioned.fill(
+                child: AmbientField(followPlayer: true),
+              ),
+              Scaffold(
+              backgroundColor: Colors.transparent,
               drawerScrimColor: Default_Theme.themeColor,
               // The shell must not resize for the keyboard: its body holds every
               // tab, so each keyboard frame would relayout all of them. The
@@ -118,8 +125,8 @@ class GlobalFooter extends StatelessWidget {
                         end: Alignment.bottomCenter,
                         colors: [
                       Colors.transparent,
-                      Color(0x350C0D13),
-                      Color(0xB30C0D13)
+                      Color(0x3D0B090E),
+                      Color(0xCC0B090E)
                     ])),
                 child: SafeArea(
                   child: Column(
@@ -139,6 +146,8 @@ class GlobalFooter extends StatelessWidget {
                   ),
                 ),
               )),
+            ],
+          ),
         ),
       ),
     );
@@ -196,6 +205,9 @@ class VerticalNavBar extends StatelessWidget {
                     NavigationRailDestination(
                         icon: const Icon(MingCute.home_4_fill),
                         label: Text(l10n.navHome)),
+                    const NavigationRailDestination(
+                        icon: Icon(Icons.explore_rounded),
+                        label: Text('Explore')),
                     NavigationRailDestination(
                         icon: const Icon(MingCute.book_5_fill),
                         label: Text(l10n.navLibrary)),
@@ -203,11 +215,8 @@ class VerticalNavBar extends StatelessWidget {
                         icon: const Icon(MingCute.search_2_fill),
                         label: Text(l10n.navSearch)),
                     NavigationRailDestination(
-                        icon: const Icon(MingCute.music_2_fill),
-                        label: Text(l10n.navLocal)),
-                    NavigationRailDestination(
-                        icon: const Icon(MingCute.folder_download_fill),
-                        label: Text(l10n.navOffline)),
+                        icon: const Icon(Icons.settings_rounded),
+                        label: Text(l10n.settingsTitle)),
                   ],
                   selectedIndex: navigationShell.currentIndex,
                   minWidth: 70,
@@ -215,10 +224,11 @@ class VerticalNavBar extends StatelessWidget {
                   groupAlignment: 0.0,
                   unselectedIconTheme:
                       const IconThemeData(color: Default_Theme.primaryColor2),
-                  indicatorColor: const Color(0x44B6B1FF),
-                  selectedIconTheme: const IconThemeData(color: Colors.white),
+                  indicatorColor: const Color(0x38FFB2BE),
+                  selectedIconTheme:
+                      const IconThemeData(color: Default_Theme.accentColor1),
                   indicatorShape: const RoundedRectangleBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(15)),
+                    borderRadius: BorderRadius.all(Radius.circular(18)),
                   ),
                 ))));
   }
@@ -235,10 +245,10 @@ class HorizontalNavBar extends StatelessWidget {
     return LayoutBuilder(builder: (context, constraints) {
       final labels = [
         l10n.navHome,
+        'Explore',
         l10n.navLibrary,
         l10n.navSearch,
-        l10n.navLocal,
-        l10n.navOffline,
+        l10n.settingsTitle,
       ];
       return LiquidDock(
           labels: labels,
@@ -264,15 +274,65 @@ class LiquidDock extends StatefulWidget {
   State<LiquidDock> createState() => _LiquidDockState();
 }
 
-class _LiquidDockState extends State<LiquidDock> {
+class _LiquidDockState extends State<LiquidDock>
+    with SingleTickerProviderStateMixin {
   static const icons = [
     Icons.home_outlined,
+    Icons.explore_outlined,
     Icons.library_music_outlined,
     Icons.search_rounded,
-    Icons.phone_android_rounded,
-    Icons.download_rounded
+    Icons.settings_outlined,
+  ];
+  static const activeIcons = [
+    Icons.home_rounded,
+    Icons.explore_rounded,
+    Icons.library_music_rounded,
+    Icons.search_rounded,
+    Icons.settings_rounded,
   ];
   double? _drag;
+  late final AnimationController _pillController;
+  double _pillFrom = 0;
+  double _pillTo = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _pillFrom = widget.selected.toDouble();
+    _pillTo = widget.selected.toDouble();
+    _pillController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 460),
+      value: 1.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant LiquidDock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selected != widget.selected) {
+      final currentPos = _currentPillPos();
+      _pillFrom = currentPos;
+      _pillTo = widget.selected.toDouble();
+      if (MediaQuery.disableAnimationsOf(context) ||
+          MediaQuery.highContrastOf(context)) {
+        _pillController.value = 1.0;
+      } else {
+        _pillController.forward(from: 0);
+      }
+    }
+  }
+
+  double _currentPillPos() {
+    final t = const Cubic(0.18, 1.08, 0.30, 1.0).transform(_pillController.value);
+    return _pillFrom + (_pillTo - _pillFrom) * t;
+  }
+
+  @override
+  void dispose() {
+    _pillController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -281,6 +341,7 @@ class _LiquidDockState extends State<LiquidDock> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 510),
           child: LiquidSurface(
+            borderRadius: BorderRadius.circular(25),
             child: SizedBox(
                 height: 66,
                 child: Padding(
@@ -317,32 +378,35 @@ class _LiquidDockState extends State<LiquidDock> {
         if (index != null) widget.onSelect(index);
       },
       child: Stack(fit: StackFit.expand, children: [
-        TweenAnimationBuilder<double>(
-          tween: Tween(end: target),
-          duration: contrast || reduce || _drag != null
-              ? Duration.zero
-              : const Duration(milliseconds: 350),
-          curve: Curves.easeOutCubic,
-          builder: (_, value, child) {
-            final stretch =
-                reduce ? 0.0 : .11 * math.sin(value * math.pi).abs();
+        AnimatedBuilder(
+          animation: _pillController,
+          builder: (_, child) {
+            final value = _drag ?? _currentPillPos();
+            final stretch = (contrast || reduce || _drag != null)
+                ? 0.0
+                : 0.22 * math.sin(_pillController.value * math.pi).abs();
             return Align(
               alignment: AlignmentDirectional(value * 2 / last - 1, 0),
               child: Transform.scale(
-                  scaleX: 1 + stretch,
-                  scaleY: 1 - stretch * .6,
-                  child: SizedBox(
-                      width: width, height: bounds.maxHeight, child: child)),
+                scaleX: 1 + stretch,
+                scaleY: 1 - stretch * 0.36,
+                child: SizedBox(
+                  width: width,
+                  height: bounds.maxHeight,
+                  child: child,
+                ),
+              ),
             );
           },
           child: DecoratedBox(
-              decoration: ShapeDecoration(
-                  shape: const StadiumBorder(),
-                  color: contrast
-                      ? Colors.white
-                      : _drag == null
-                          ? const Color(0x32E1DEFF)
-                          : const Color(0x52DFDEFF))),
+            decoration: contrast
+                ? const ShapeDecoration(
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.all(Radius.circular(20))),
+                    color: Colors.white,
+                  )
+                : AppTheme.glassPill(radius: 20, active: _drag != null),
+          ),
         ),
         Row(
             children: List.generate(
@@ -354,11 +418,16 @@ class _LiquidDockState extends State<LiquidDock> {
   Widget _tab(int i, int highlighted, bool reduce) {
     final active = highlighted == i;
     final contrast = MediaQuery.highContrastOf(context);
-    final color = contrast
+    final iconColor = contrast
         ? (active ? Colors.black : Colors.white)
         : active
-            ? const Color(0xFFE6E3FF)
-            : const Color(0xFFE2E3ED);
+            ? AppTheme.accentColor1
+            : AppTheme.primaryColor2;
+    final textColor = contrast
+        ? (active ? Colors.black : Colors.white)
+        : active
+            ? AppTheme.primaryColor1
+            : AppTheme.primaryColor2;
     return Expanded(
         child: Semantics(
       selected: widget.selected == i,
@@ -369,7 +438,10 @@ class _LiquidDockState extends State<LiquidDock> {
         child: Material(
             type: MaterialType.transparency,
             child: InkWell(
-              borderRadius: BorderRadius.circular(30),
+              borderRadius: BorderRadius.circular(20),
+              splashColor: Colors.transparent,
+              highlightColor: Colors.transparent,
+              hoverColor: Colors.transparent,
               onTap: () => widget.onSelect(i),
               child: SizedBox.expand(
                   child: Column(
@@ -381,17 +453,9 @@ class _LiquidDockState extends State<LiquidDock> {
                             ? Duration.zero
                             : const Duration(milliseconds: 200),
                         child: Icon(
-                            active
-                                ? const [
-                                    Icons.home_rounded,
-                                    Icons.library_music_rounded,
-                                    Icons.search_rounded,
-                                    Icons.phone_android_rounded,
-                                    Icons.download_rounded
-                                  ][i]
-                                : icons[i],
-                            size: 22,
-                            color: color)),
+                            active ? activeIcons[i] : icons[i],
+                            size: 21,
+                            color: iconColor)),
                     const SizedBox(height: 3),
                     Flexible(
                         child: Padding(
@@ -401,7 +465,7 @@ class _LiquidDockState extends State<LiquidDock> {
                                 child: Text(widget.labels[i],
                                     maxLines: 1,
                                     style: TextStyle(
-                                        color: color,
+                                        color: textColor,
                                         fontFamily: "Unageo",
                                         fontSize: 11.5,
                                         fontWeight: active

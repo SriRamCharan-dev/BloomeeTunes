@@ -1,7 +1,8 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:Bloomee/blocs/add_to_playlist/cubit/add_to_playlist_cubit.dart';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
+import 'package:Bloomee/core/theme/ambient_field.dart';
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/core/constants/route_paths.dart';
 import 'package:Bloomee/core/models/exported.dart';
@@ -299,23 +300,12 @@ class _ChartScreenBodyState extends State<_ChartScreenBody> {
           leading: Padding(
             padding: const EdgeInsets.only(left: 16.0),
             child: Center(
-              child: IconButton(
-                icon: Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Default_Theme.themeColor.withValues(alpha: 0.5),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color:
-                          Default_Theme.primaryColor1.withValues(alpha: 0.15),
-                    ),
-                  ),
-                  child: const Icon(
-                    Icons.arrow_back_rounded,
-                    color: Default_Theme.primaryColor1,
-                    size: 20,
-                  ),
-                ),
+              child: AfterglowIconButton(
+                icon: Icons.arrow_back_rounded,
+                size: 42,
+                iconSize: 20,
+                glassPill: true,
+                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
                 onPressed: () => context.pop(),
               ),
             ),
@@ -328,42 +318,34 @@ class _ChartScreenBodyState extends State<_ChartScreenBody> {
                 return Padding(
                   padding: const EdgeInsets.only(right: 16.0),
                   child: Center(
-                    child: IconButton(
-                      onPressed: isLoading
-                          ? null
-                          : () => context.read<ChartBloc>().add(
-                                ForceRefreshChartDetails(
-                                  pluginId: widget.pluginId,
-                                  chartId: widget.chartId,
-                                ),
-                              ),
-                      icon: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color:
-                              Default_Theme.themeColor.withValues(alpha: 0.5),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: Default_Theme.primaryColor1
-                                .withValues(alpha: 0.15),
-                          ),
-                        ),
-                        child: isLoading
-                            ? const SizedBox(
+                    child: isLoading
+                        ? Container(
+                            width: 42,
+                            height: 42,
+                            decoration: AppTheme.glassPill(radius: 999),
+                            child: const Center(
+                              child: SizedBox(
                                 width: 16,
                                 height: 16,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
                                   color: Default_Theme.primaryColor1,
                                 ),
-                              )
-                            : const Icon(
-                                Icons.refresh_rounded,
-                                color: Default_Theme.primaryColor1,
-                                size: 20,
                               ),
-                      ),
-                    ),
+                            ),
+                          )
+                        : AfterglowIconButton(
+                            icon: Icons.refresh_rounded,
+                            size: 42,
+                            iconSize: 20,
+                            glassPill: true,
+                            onPressed: () => context.read<ChartBloc>().add(
+                                  ForceRefreshChartDetails(
+                                    pluginId: widget.pluginId,
+                                    chartId: widget.chartId,
+                                  ),
+                                ),
+                          ),
                   ),
                 );
               },
@@ -398,63 +380,74 @@ class _ChartScreenBodyState extends State<_ChartScreenBody> {
               );
             }
 
-            return CustomScrollView(
-              physics: const BouncingScrollPhysics(),
-              slivers: [
-                SliverToBoxAdapter(
-                  child: _EditorialHeroMasthead(
-                    topItem: state.chartItems.first,
-                    chartTitle: widget.chartTitle,
-                    playStatus:
-                        _statusFor(_playActionKey(state.chartItems.first)),
-                    addStatus:
-                        _statusFor(_addActionKey(state.chartItems.first)),
-                    onPlayTap: () => _resolveAndPlay(
-                      context,
-                      state.chartItems.first,
-                      _playActionKey(state.chartItems.first),
-                    ),
-                    onAddTap: () => _resolveAndAdd(
-                      context,
-                      state.chartItems.first,
-                      _addActionKey(state.chartItems.first),
-                    ),
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                Positioned.fill(
+                  child: AmbientField(
+                    imageUrl: extractItemInfo(state.chartItems.first).$3,
+                    intensity: 1.0,
                   ),
                 ),
-                SliverPersistentHeader(
-                  pinned: true,
-                  delegate: _ChartControlBarDelegate(
-                    chartTitle: widget.chartTitle,
-                  ),
-                ),
-                SliverPadding(
-                  padding: const EdgeInsets.only(bottom: 100.0),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (context, index) {
-                        // Skip rank 1 item since it's in the hero
-                        final chartItem = state.chartItems[index + 1];
-                        final playActionKey = _playActionKey(chartItem);
-                        final addActionKey = _addActionKey(chartItem);
-                        return ChartListTile(
-                          chartItem: chartItem,
-                          playStatus: _statusFor(playActionKey),
-                          addStatus: _statusFor(addActionKey),
-                          onTap: _statusFor(playActionKey) ==
-                                  ChartResolveActionStatus.resolving
-                              ? null
-                              : () => _resolveAndPlay(
-                                  context, chartItem, playActionKey),
-                          onAddTap: _statusFor(addActionKey) ==
-                                  ChartResolveActionStatus.resolving
-                              ? null
-                              : () => _resolveAndAdd(
-                                  context, chartItem, addActionKey),
-                        );
-                      },
-                      childCount: state.chartItems.length - 1,
+                CustomScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: _EditorialHeroMasthead(
+                        topItem: state.chartItems.first,
+                        chartTitle: widget.chartTitle,
+                        playStatus:
+                            _statusFor(_playActionKey(state.chartItems.first)),
+                        addStatus:
+                            _statusFor(_addActionKey(state.chartItems.first)),
+                        onPlayTap: () => _resolveAndPlay(
+                          context,
+                          state.chartItems.first,
+                          _playActionKey(state.chartItems.first),
+                        ),
+                        onAddTap: () => _resolveAndAdd(
+                          context,
+                          state.chartItems.first,
+                          _addActionKey(state.chartItems.first),
+                        ),
+                      ),
                     ),
-                  ),
+                    SliverPersistentHeader(
+                      pinned: true,
+                      delegate: _ChartControlBarDelegate(
+                        chartTitle: widget.chartTitle,
+                      ),
+                    ),
+                    SliverPadding(
+                      padding: const EdgeInsets.only(bottom: 100.0),
+                      sliver: SliverList(
+                        delegate: SliverChildBuilderDelegate(
+                          (context, index) {
+                            // Skip rank 1 item since it's in the hero
+                            final chartItem = state.chartItems[index + 1];
+                            final playActionKey = _playActionKey(chartItem);
+                            final addActionKey = _addActionKey(chartItem);
+                            return ChartListTile(
+                              chartItem: chartItem,
+                              playStatus: _statusFor(playActionKey),
+                              addStatus: _statusFor(addActionKey),
+                              onTap: _statusFor(playActionKey) ==
+                                      ChartResolveActionStatus.resolving
+                                  ? null
+                                  : () => _resolveAndPlay(
+                                      context, chartItem, playActionKey),
+                              onAddTap: _statusFor(addActionKey) ==
+                                      ChartResolveActionStatus.resolving
+                                  ? null
+                                  : () => _resolveAndAdd(
+                                      context, chartItem, addActionKey),
+                            );
+                          },
+                          childCount: state.chartItems.length - 1,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             );
@@ -494,43 +487,6 @@ class _EditorialHeroMasthead extends StatelessWidget {
         width: double.infinity,
         child: Stack(
           children: [
-            // Background image
-            if (imgUrl.isNotEmpty)
-              Positioned.fill(
-                // Blur the image itself (cacheable) instead of a
-                // BackdropFilter, which re-blurs on every scroll frame.
-                child: RepaintBoundary(
-                  child: ImageFiltered(
-                    imageFilter: ImageFilter.blur(sigmaX: 70, sigmaY: 70),
-                    child: LoadImageCached(
-                      imageUrl: imgUrl,
-                      fallbackUrl: imgUrl,
-                      fit: BoxFit.cover,
-                    ),
-                  ),
-                ),
-              ),
-            // Darkening overlay
-            Positioned.fill(
-              child: Container(color: Colors.black.withValues(alpha: 0.35)),
-            ),
-            // Gradient fade to theme color
-            Positioned.fill(
-              child: Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Default_Theme.themeColor.withValues(alpha: 0.05),
-                      Default_Theme.themeColor.withValues(alpha: 0.85),
-                      Default_Theme.themeColor,
-                    ],
-                    stops: const [0.0, 0.65, 1.0],
-                  ),
-                ),
-              ),
-            ),
             // Watermark rank number — bold, visible
             Positioned(
               right: isMobile ? -10 : 30,
@@ -781,7 +737,9 @@ class _ChartControlBarDelegate extends SliverPersistentHeaderDelegate {
   Widget build(
       BuildContext context, double shrinkOffset, bool overlapsContent) {
     return Container(
-      color: Default_Theme.themeColor,
+      color: overlapsContent
+          ? Default_Theme.themeColor.withValues(alpha: 0.56)
+          : Colors.transparent,
       padding: const EdgeInsets.symmetric(horizontal: 24.0),
       alignment: Alignment.bottomCenter,
       child: Padding(
@@ -854,38 +812,27 @@ class _HeroPlayButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onPressed,
-        borderRadius: BorderRadius.circular(30),
-        splashColor: Default_Theme.accentColor2.withValues(alpha: 0.15),
-        highlightColor: Default_Theme.accentColor2.withValues(alpha: 0.08),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          decoration: BoxDecoration(
-            color: Default_Theme.accentColor2.withValues(alpha: 0.18),
-            borderRadius: BorderRadius.circular(30),
-            border: Border.all(
-              color: Default_Theme.accentColor2.withValues(alpha: 0.4),
-            ),
-          ),
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 260),
-            switchInCurve: Curves.easeOutBack,
-            switchOutCurve: Curves.easeIn,
-            transitionBuilder: (child, animation) {
-              return FadeTransition(
-                opacity: animation,
-                child: ScaleTransition(scale: animation, child: child),
-              );
-            },
-            child: _HeroActionContent(
-              key: ValueKey(status),
-              status: status,
-              icon: MingCute.play_fill,
-              idleLabel: idleLabel,
-            ),
+    return AfterglowPressSurface(
+      enabled: onPressed != null,
+      onTap: onPressed,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        decoration: AppTheme.glassPill(radius: 999, active: true),
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 260),
+          switchInCurve: Curves.easeOutBack,
+          switchOutCurve: Curves.easeIn,
+          transitionBuilder: (child, animation) {
+            return FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(scale: animation, child: child),
+            );
+          },
+          child: _HeroActionContent(
+            key: ValueKey(status),
+            status: status,
+            icon: MingCute.play_fill,
+            idleLabel: idleLabel,
           ),
         ),
       ),
@@ -972,42 +919,31 @@ class _HeroIconButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onPressed,
-          borderRadius: BorderRadius.circular(22),
-          splashColor: Colors.white.withValues(alpha: 0.08),
-          highlightColor: Colors.white.withValues(alpha: 0.04),
-          child: Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.06),
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.1),
-              ),
-            ),
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 260),
-              switchInCurve: Curves.easeOutBack,
-              switchOutCurve: Curves.easeIn,
-              transitionBuilder: (child, animation) {
-                return FadeTransition(
-                  opacity: animation,
-                  child: RotationTransition(
-                    turns:
-                        Tween<double>(begin: 0.9, end: 1.0).animate(animation),
-                    child: child,
-                  ),
-                );
-              },
-              child: _HeroIconVisual(
-                key: ValueKey(status),
-                status: status,
-                icon: icon,
-              ),
+      child: AfterglowPressSurface(
+        enabled: onPressed != null,
+        onTap: onPressed,
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: AppTheme.glassPill(radius: 999),
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 260),
+            switchInCurve: Curves.easeOutBack,
+            switchOutCurve: Curves.easeIn,
+            transitionBuilder: (child, animation) {
+              return FadeTransition(
+                opacity: animation,
+                child: RotationTransition(
+                  turns:
+                      Tween<double>(begin: 0.9, end: 1.0).animate(animation),
+                  child: child,
+                ),
+              );
+            },
+            child: _HeroIconVisual(
+              key: ValueKey(status),
+              status: status,
+              icon: icon,
             ),
           ),
         ),
