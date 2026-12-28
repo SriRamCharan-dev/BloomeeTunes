@@ -1,4 +1,5 @@
 import 'package:Bloomee/core/theme/liquid_surface.dart';
+import 'package:Bloomee/screens/widgets/record_panel.dart';
 import 'dart:async';
 
 import 'package:Bloomee/blocs/downloader/cubit/downloader_cubit.dart';
@@ -114,6 +115,7 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                   padding: const EdgeInsetsDirectional.only(end: 10),
                   child: LiquidSurface(
                       child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (isMobile) const _DownloadButton(),
                     if (!isMobile)
                       IconButton(
                         tooltip: l10n.upNextTitle,
@@ -145,32 +147,34 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                     )
                   ]))),
             ],
-            title: Column(
-              children: [
-                Text(
-                  l10n.playerEnjoyingFrom,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Default_Theme.primaryColor1,
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                  ).merge(Default_Theme.secondoryTextStyle),
-                ),
-                StreamBuilder<String>(
-                  stream: musicPlayer.queueTitle,
-                  builder: (context, snapshot) {
-                    return Text(
-                      snapshot.data ?? l10n.playerUnknownQueue,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Default_Theme.primaryColor2,
-                        fontSize: 12,
-                      ).merge(Default_Theme.secondoryTextStyle),
-                    );
-                  },
-                ),
-              ],
-            ),
+            title: isMobile
+                ? null
+                : Column(
+                    children: [
+                      Text(
+                        l10n.playerEnjoyingFrom,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Default_Theme.primaryColor1,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ).merge(Default_Theme.secondoryTextStyle),
+                      ),
+                      StreamBuilder<String>(
+                        stream: musicPlayer.queueTitle,
+                        builder: (context, snapshot) {
+                          return Text(
+                            snapshot.data ?? l10n.playerUnknownQueue,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Default_Theme.primaryColor2,
+                              fontSize: 12,
+                            ).merge(Default_Theme.secondoryTextStyle),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
           ),
           body: isMobile
               ? LayoutBuilder(
@@ -272,37 +276,60 @@ class _PlayerUI extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        SafeArea(
-          bottom: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.max,
-            children: [
-              const SizedBox(height: 60),
-              const Expanded(
+    return LayoutBuilder(builder: (context, box) {
+      final inset = MediaQuery.paddingOf(context);
+      final maxPanel =
+          (box.maxHeight - inset.top - 60).clamp(0.0, box.maxHeight);
+      final minPanel = (box.maxHeight * .46).clamp(0.0, maxPanel);
+      return Stack(fit: StackFit.expand, children: [
+        Align(
+            alignment: Alignment.topCenter,
+            child: SizedBox(
+              width: box.maxWidth,
+              height: (box.maxHeight - minPanel + 42).clamp(0.0, box.maxHeight),
+              child: const CoverImageVolSlider(fullBleed: true),
+            )),
+        const IgnorePointer(
+            child: DecoratedBox(
+                decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.black54, Colors.transparent],
+                        stops: [0, .19])))),
+        Align(
+            alignment: Alignment.bottomCenter,
+            child: Container(
+              width: double.infinity,
+              constraints:
+                  BoxConstraints(maxHeight: maxPanel, minHeight: minPanel),
+              decoration: recordPanel,
+              child: SingleChildScrollView(
+                  child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: minPanel),
                 child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-                  child: CoverImageVolSlider(),
-                ),
-              ),
-              const SizedBox(height: 15),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: PlayerCtrlWidgets(musicPlayer: musicPlayer),
-              ),
-              const SizedBox(height: 80),
-            ],
-          ),
-        ),
-      ],
-    );
+                    padding: EdgeInsets.fromLTRB(22, 0, 22, 64 + inset.bottom),
+                    child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const RecordHandle(),
+                          const _SongInfoRow(),
+                          const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 9),
+                              child: PlayerProgressBar(waveform: true)),
+                          _PlayerControlsRow(musicPlayer: musicPlayer),
+                        ])),
+              )),
+            )),
+      ]);
+    });
   }
 }
 
 class CoverImageVolSlider extends StatelessWidget {
-  const CoverImageVolSlider({super.key});
+  final bool fullBleed;
+  const CoverImageVolSlider({super.key, this.fullBleed = false});
 
   @override
   Widget build(BuildContext context) {
@@ -319,6 +346,13 @@ class CoverImageVolSlider extends StatelessWidget {
           final lowResUrl =
               currentTrack.thumbnail.urlLow ?? currentTrack.thumbnail.url;
 
+          if (fullBleed) {
+            return SizedBox.expand(
+                child: LoadImageCached(
+                    imageUrl: highResUrl,
+                    fallbackUrl: lowResUrl,
+                    fit: BoxFit.cover));
+          }
           return SizedBox.expand(
             child: Center(
               child: AspectRatio(
@@ -375,16 +409,30 @@ class _SongInfoRow extends StatelessWidget {
             stream: player.mediaItem,
             builder: (context, snapshot) {
               final currentTrack = player.currentTrackInfo;
+              final mobile = MediaQuery.sizeOf(context).width <= 800;
+              final album = currentTrack.album;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (mobile && album != null)
+                    Row(children: [
+                      Flexible(
+                          child: AlbumLinkText(
+                              album: album,
+                              style: const TextStyle(
+                                  color: Colors.white70, fontSize: 13))),
+                      if (album.year != null)
+                        Text(', ${album.year}',
+                            style: const TextStyle(
+                                color: Colors.white70, fontSize: 13)),
+                    ]),
                   Text(
                     currentTrack.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style:
-                        Default_Theme.secondoryTextStyle.merge(const TextStyle(
-                      fontSize: 22,
+                    style: Default_Theme.secondoryTextStyle.merge(TextStyle(
+                      fontSize: mobile ? 30 : 22,
+                      letterSpacing: -.6,
                       fontWeight: FontWeight.w700,
                       color: Default_Theme.primaryColor1,
                     )),
@@ -392,7 +440,7 @@ class _SongInfoRow extends StatelessWidget {
                   const SizedBox(height: 4),
                   TrackMetadataLinks(
                     track: currentTrack,
-                    showAlbum: currentTrack.album != null,
+                    showAlbum: !mobile && currentTrack.album != null,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Default_Theme.secondoryTextStyle.merge(TextStyle(
@@ -407,7 +455,7 @@ class _SongInfoRow extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 8),
-        const _DownloadButton(),
+        if (MediaQuery.sizeOf(context).width > 800) const _DownloadButton(),
         const _LikeButton(),
       ],
     );
@@ -591,24 +639,23 @@ class _PlayerControlsRow extends StatelessWidget {
             Flexible(
                 child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 218),
-              child: LiquidSurface(
-                  child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
+              child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
                     Expanded(
                         child: IconButton(
                             onPressed: musicPlayer.skipToPrevious,
                             icon: const Icon(Icons.skip_previous_rounded,
-                                size: 32, color: Colors.white))),
+                                size: 36, color: Colors.white))),
                     const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 6),
+                        padding: EdgeInsets.symmetric(vertical: 2),
                         child: _PlayPauseButton()),
                     Expanded(
                         child: IconButton(
                             onPressed: musicPlayer.skipToNext,
                             icon: const Icon(Icons.skip_next_rounded,
-                                size: 32, color: Colors.white))),
-                  ])),
+                                size: 36, color: Colors.white))),
+                  ]),
             )),
             const _LoopControl(),
           ])),
@@ -745,7 +792,8 @@ class _PlayPauseButton extends StatelessWidget {
               color: Default_Theme.primaryColor1, size: 32);
         } else if (state.isVisible) {
           return PlayPauseButton(
-            size: 58,
+            size: 66,
+            silver: true,
             onPause: musicPlayer.pause,
             onPlay: musicPlayer.play,
             isPlaying: state.isPlaying,

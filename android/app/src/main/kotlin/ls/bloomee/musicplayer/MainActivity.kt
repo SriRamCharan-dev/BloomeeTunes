@@ -25,8 +25,40 @@ class MainActivity : AudioServiceActivity() {
     private val errors = ConcurrentLinkedQueue<String>()
     private val sharedTexts = ConcurrentLinkedQueue<String>()
 
+    override fun onStart() {
+        super.onStart()
+        PlaybackIsland.get(this).foreground()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) PlaybackIsland.get(this).background()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val island = PlaybackIsland.get(this)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ls.bloomee/island")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "enabled" -> result.success(island.enabled())
+                    "set" -> {
+                        val enable = call.arguments == true
+                        island.setEnabled(enable)
+                        if (enable && !android.provider.Settings.canDrawOverlays(this)) {
+                            val settings = Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:" + packageName))
+                            if (runCatching { startActivity(settings) }.isFailure) {
+                                island.setEnabled(false)
+                                result.error("unavailable", "Overlay access unavailable", null)
+                                return@setMethodCallHandler
+                            }
+                        }
+                        result.success(island.enabled())
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         val audio = applicationContext.getSystemService(AUDIO_SERVICE) as AudioManager
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ls.bloomee/spatial")
             .setMethodCallHandler { call, result ->

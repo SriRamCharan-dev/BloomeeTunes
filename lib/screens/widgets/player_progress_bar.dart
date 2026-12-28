@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
+import 'wave_seek_bar.dart';
 import 'gradient_progress_bar.dart';
 import 'player_view_activity.dart';
 
 class PlayerProgressBar extends StatelessWidget {
-  const PlayerProgressBar({super.key});
+  final bool waveform;
+  const PlayerProgressBar({super.key, this.waveform = false});
 
   @override
   Widget build(BuildContext context) {
@@ -18,6 +20,15 @@ class PlayerProgressBar extends StatelessWidget {
             : null,
         builder: (context, snapshot) {
           final data = snapshot.data;
+          if (waveform) {
+            return WaveSeekBar(
+              key:
+                  ValueKey(playerCubit.bloomeePlayer.mediaItem.valueOrNull?.id),
+              elapsed: data?.position ?? Duration.zero,
+              total: data?.duration ?? Duration.zero,
+              onSeek: playerCubit.bloomeePlayer.seek,
+            );
+          }
           return GradientProgressBar.fromAccentColors(
             progress: data?.position ?? Duration.zero,
             total: data?.duration ?? Duration.zero,

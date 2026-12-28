@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+import 'package:flutter/services.dart';
 import 'package:Bloomee/core/theme/liquid_surface.dart';
 import 'package:Bloomee/blocs/settings_cubit/cubit/settings_cubit.dart';
 import 'package:Bloomee/core/di/service_locator.dart';
@@ -94,6 +96,10 @@ class _AppUISettingsState extends State<AppUISettings> {
             padding: settingsPagePadding(context),
             children: [
               SettingCard(children: [
+                if (Platform.isAndroid) ...[
+                  const _IslandSetting(),
+                  const SettingDivider()
+                ],
                 ValueListenableBuilder<bool>(
                   valueListenable: LiquidSurface.reduceTransparency,
                   builder: (context, solid, _) => SettingToggleTile(
@@ -131,7 +137,11 @@ class _AppUISettingsState extends State<AppUISettings> {
                       context.read<SettingsCubit>().setLastFMExpore(v);
                       if (v && LastFmAPI.initialized == false) {
                         Future.delayed(const Duration(milliseconds: 500), () {
-                          context.read<SettingsCubit>().setLastFMExpore(false);
+                          if (context.mounted) {
+                            context
+                                .read<SettingsCubit>()
+                                .setLastFMExpore(false);
+                          }
                         });
                         SnackbarService.showMessage(l10n.appuiLoginToLastFm);
                       }
@@ -201,4 +211,82 @@ class _AppUISettingsState extends State<AppUISettings> {
       ),
     );
   }
+}
+
+class _IslandSetting extends StatefulWidget {
+  const _IslandSetting();
+  @override
+  State<_IslandSetting> createState() => _IslandSettingState();
+}
+
+class _IslandSettingState extends State<_IslandSetting>
+    with WidgetsBindingObserver {
+  static const channel = MethodChannel('ls.bloomee/island');
+  bool enabled = false;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    sync();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) sync();
+  }
+
+  Future<void> sync([bool? value]) async {
+    try {
+      final result = await channel.invokeMethod<bool>(
+          value == null ? 'enabled' : 'set', value);
+      if (mounted) setState(() => enabled = result == true);
+    } on PlatformException {
+      if (mounted && value != null) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'Display over other apps is unavailable on this device.')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SwitchListTile.adaptive(
+        secondary:
+            const SettingIconBox(icon: Icons.picture_in_picture_alt_rounded),
+        title: const Text('Playback Island',
+            style: TextStyle(fontSize: 16, color: Colors.white)),
+        subtitle: const Text('Show a floating player when you leave Bloomee',
+            style: TextStyle(fontSize: 13, color: Colors.white60)),
+        activeTrackColor: Default_Theme.accentColor1,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        value: enabled,
+        onChanged: (v) async {
+          if (v &&
+              await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                            title: const Text('Show playback over other apps?'),
+                            content: const Text(
+                                'Allow Bloomee Personal to display over other apps in Android settings. While music plays, the floating player shows the track and artwork above other apps. Tap to expand or long-press to hide until you return to Bloomee.'),
+                            actions: [
+                              TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: const Text('Cancel')),
+                              FilledButton(
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  child: const Text('Continue')),
+                            ],
+                          )) !=
+                  true) {
+            return;
+          }
+          if (mounted) await sync(v);
+        },
+      );
 }

@@ -5,6 +5,7 @@ import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
 import 'package:Bloomee/screens/screen/player_screen.dart';
 import 'package:Bloomee/screens/widgets/up_next_panel.dart';
+import 'package:Bloomee/screens/widgets/wave_seek_bar.dart';
 import 'package:Bloomee/screens/widgets/mini_player_widget.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:Bloomee/screens/widgets/artwork_ambient_background.dart';
@@ -156,6 +157,19 @@ void main() {
       tester.view.physicalSize = size;
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: 'short window $size');
+    }
+    for (final size in [
+      const Size(320, 568),
+      const Size(360, 800),
+      const Size(740, 360)
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'phone $size');
+      expect(find.byType(WaveSeekBar), findsOneWidget);
+      expect(
+          tester.getSize(find.byType(CoverImageVolSlider)).width, size.width);
+      expect(find.byType(UpNextPanel), findsOneWidget);
     }
     await tester.pumpWidget(const SizedBox());
   });

@@ -154,8 +154,15 @@ class _HomeMediaShelfState extends State<HomeMediaShelf> {
               doPlay: true,
             );
       },
-      album: (album) =>
-          _push(context, AlbumView(album: album, pluginId: pluginId)),
+      album: (album) => _push(
+          context,
+          AlbumView(
+              album: album,
+              pluginId: pluginId,
+              albums: widget.section.items
+                  .whereType<MediaItem_Album>()
+                  .map((item) => item.field0)
+                  .toList())),
       artist: (artist) =>
           _push(context, ArtistView(artist: artist, pluginId: pluginId)),
       playlist: (playlist) => _push(

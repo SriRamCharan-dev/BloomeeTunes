@@ -1,4 +1,5 @@
 // ignore_for_file: public_member_api_docs, sort_constructors_first
+import 'package:Bloomee/screens/widgets/record_panel.dart';
 import 'package:flutter/material.dart';
 
 import 'package:Bloomee/core/theme/app_theme.dart';
@@ -8,10 +9,11 @@ class PlayPauseButton extends StatelessWidget {
   final double size;
   final VoidCallback? onPlay;
   final VoidCallback? onPause;
-  final bool isPlaying;
+  final bool isPlaying, silver;
   const PlayPauseButton({
     super.key,
     this.size = 60,
+    this.silver = false,
     this.onPlay,
     this.onPause,
     this.isPlaying = false,
@@ -35,9 +37,11 @@ class PlayPauseButton extends StatelessWidget {
       child: AnimatedContainer(
         duration: duration,
         curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: isPlaying ? const Color(0xFFCCC8FF) : Colors.white),
+        decoration: silver
+            ? silverDisc
+            : BoxDecoration(
+                shape: BoxShape.circle,
+                color: isPlaying ? const Color(0xFFCCC8FF) : Colors.white),
         width: size,
         height: size,
         child: Center(

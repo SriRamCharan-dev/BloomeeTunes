@@ -23,7 +23,7 @@ class SongCardWidget extends StatelessWidget {
   final bool showPlayBtn;
   final bool showCopyBtn;
   final bool delDownBtn;
-  final bool isWide;
+  final bool isWide, albumRow;
   final String? subtitleOverride;
   final VoidCallback? onOptionsTap;
   final VoidCallback? onInfoTap;
@@ -50,6 +50,7 @@ class SongCardWidget extends StatelessWidget {
     this.onDelDownTap,
     this.showCopyBtn = false,
     this.isWide = false,
+    this.albumRow = false,
     this.subtitleOverride,
     this.trailing,
     this.isCurrentTrack,
@@ -98,7 +99,21 @@ class SongCardWidget extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
             child: Row(
               children: [
-                if (index != null || isPlaying)
+                if (albumRow)
+                  Container(
+                      width: 24,
+                      height: 24,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white54)),
+                      child: isPlaying
+                          ? const Icon(Icons.play_arrow_rounded, size: 16)
+                          : FittedBox(
+                              child: Text(index.toString(),
+                                  style: const TextStyle(
+                                      color: Colors.white, fontSize: 12))))
+                else if (index != null || isPlaying)
                   SizedBox(
                     width: 36,
                     child: Center(
@@ -133,20 +148,22 @@ class SongCardWidget extends StatelessWidget {
                   ),
 
                 // ── Thumbnail ──
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: SizedBox(
-                    width: isWide ? 86 : 50,
-                    height: 50,
-                    child: LoadImageCached(
-                      imageUrl: song.thumbnail.urlLow ?? song.thumbnail.url,
-                      fallbackUrl: song.thumbnail.urlLow ?? song.thumbnail.url,
-                      fit: BoxFit.cover,
+                if (!albumRow)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: SizedBox(
                       width: isWide ? 86 : 50,
                       height: 50,
+                      child: LoadImageCached(
+                        imageUrl: song.thumbnail.urlLow ?? song.thumbnail.url,
+                        fallbackUrl:
+                            song.thumbnail.urlLow ?? song.thumbnail.url,
+                        fit: BoxFit.cover,
+                        width: isWide ? 86 : 50,
+                        height: 50,
+                      ),
                     ),
                   ),
-                ),
                 const SizedBox(width: 14),
 
                 // ── Animated Title & Subtitle ──
@@ -161,7 +178,8 @@ class SongCardWidget extends StatelessWidget {
                         style: TextStyle(
                           color: isPlaying
                               ? Default_Theme.accentColor2
-                              : Colors.white.withValues(alpha: 0.75),
+                              : Colors.white
+                                  .withValues(alpha: albumRow ? 1 : 0.75),
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
                           letterSpacing: -0.2,
@@ -266,12 +284,13 @@ class SongCardWidget extends StatelessWidget {
                           }
                         },
                       ),
+                    if (albumRow && trailing != null) trailing!,
                     if (showOptions)
                       _ActionButton(
                         icon: MingCute.more_2_fill,
                         onTap: onOptionsTap,
                       ),
-                    if (trailing != null) trailing!,
+                    if (!albumRow && trailing != null) trailing!,
                   ],
                 ),
               ],

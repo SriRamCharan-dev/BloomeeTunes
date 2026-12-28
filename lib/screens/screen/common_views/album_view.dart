@@ -1,5 +1,6 @@
 // ignore_for_file: public_member_api_docs, sort_constructors_first
 import 'dart:ui';
+import 'package:Bloomee/screens/widgets/record_panel.dart';
 
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/core/di/service_locator.dart';
@@ -26,12 +27,14 @@ import 'package:url_launcher/url_launcher.dart';
 
 class AlbumView extends StatefulWidget {
   final AlbumSummary album;
+  final List<AlbumSummary> albums;
   final String pluginId;
   final String? heroTag;
 
   const AlbumView({
     super.key,
     required this.album,
+    this.albums = const [],
     required this.pluginId,
     this.heroTag,
   });
@@ -41,7 +44,27 @@ class AlbumView extends StatefulWidget {
 }
 
 class _AlbumViewState extends State<AlbumView> {
-  late final ContentBloc _contentBloc;
+  late ContentBloc _contentBloc;
+  late AlbumSummary _album = widget.album;
+  late final PageController _covers = PageController(
+    initialPage: widget.albums
+        .indexWhere((a) => a.id == _album.id)
+        .clamp(0, widget.albums.length),
+    viewportFraction: .76,
+  );
+
+  void _selectAlbum(int index) {
+    final next = widget.albums[index];
+    if (next.id == _album.id) return;
+    _contentBloc.close();
+    setState(() {
+      _album = next;
+      _isSaved = false;
+      _contentBloc = ContentBloc(pluginService: ServiceLocator.pluginService);
+    });
+    _loadAlbum();
+  }
+
   late final ScrollController _scrollController;
   bool _isSaved = false;
 
@@ -52,20 +75,24 @@ class _AlbumViewState extends State<AlbumView> {
     _scrollController = ScrollController()..addListener(_onScroll);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (!context.read<PluginBloc>().state.isPluginLoaded(widget.pluginId)) {
-        GlobalEventBus.instance
-            .emitError(AppError.pluginNotLoaded(pluginId: widget.pluginId));
-        return;
-      }
-      _contentBloc.add(LoadAlbumDetails(
-          pluginId: widget.pluginId, albumId: widget.album.id));
-      _checkSavedState();
+      if (mounted) _loadAlbum();
     });
+  }
+
+  void _loadAlbum() {
+    if (!context.read<PluginBloc>().state.isPluginLoaded(widget.pluginId)) {
+      GlobalEventBus.instance
+          .emitError(AppError.pluginNotLoaded(pluginId: widget.pluginId));
+      return;
+    }
+    _contentBloc
+        .add(LoadAlbumDetails(pluginId: widget.pluginId, albumId: _album.id));
+    _checkSavedState();
   }
 
   @override
   void dispose() {
+    _covers.dispose();
     _scrollController.dispose();
     _contentBloc.close();
     super.dispose();
@@ -79,21 +106,22 @@ class _AlbumViewState extends State<AlbumView> {
   }
 
   Future<void> _checkSavedState() async {
+    final id = _album.id;
     final saved = await context
         .read<LibraryItemsCubit>()
-        .isRemoteSaved(widget.album.id, PlaylistType.album);
-    if (mounted) setState(() => _isSaved = saved);
+        .isRemoteSaved(_album.id, PlaylistType.album);
+    if (mounted && _album.id == id) setState(() => _isSaved = saved);
   }
 
   Future<void> _toggleSaveState() async {
     final cubit = context.read<LibraryItemsCubit>();
     if (_isSaved) {
-      await cubit.removeRemoteSaved(widget.album.id, PlaylistType.album);
+      await cubit.removeRemoteSaved(_album.id, PlaylistType.album);
     } else {
       await cubit.saveRemoteAlbum(
-          album: widget.album, sourceName: _sourceName(context));
+          album: _album, sourceName: _sourceName(context));
     }
-    await _checkSavedState();
+    if (mounted) await _checkSavedState();
   }
 
   void _onScroll() {
@@ -105,13 +133,15 @@ class _AlbumViewState extends State<AlbumView> {
 
     if (nextPageToken == null ||
         status == DetailStatus.loading ||
-        status == DetailStatus.loadingMore) return;
+        status == DetailStatus.loadingMore) {
+      return;
+    }
 
     if (_scrollController.position.maxScrollExtent - _scrollController.offset <=
         320) {
       _contentBloc.add(LoadMoreAlbumTracks(
         pluginId: widget.pluginId,
-        albumId: widget.album.id,
+        albumId: _album.id,
         pageToken: nextPageToken,
       ));
     }
@@ -145,6 +175,16 @@ class _AlbumViewState extends State<AlbumView> {
       backgroundColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
+      centerTitle: true,
+      title: MediaQuery.sizeOf(context).width < 750
+          ? Text(_album.artists.map((a) => a.name).join(', '),
+              style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 17,
+                  color: Colors.white),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis)
+          : null,
       leadingWidth: 70,
       leading: Padding(
         padding: const EdgeInsets.only(left: 16.0),
@@ -177,8 +217,8 @@ class _AlbumViewState extends State<AlbumView> {
             final summary = state.albumDetails?.summary;
             return summary?.thumbnail?.urlHigh ??
                 summary?.thumbnail?.url ??
-                widget.album.thumbnail?.urlHigh ??
-                widget.album.thumbnail?.url ??
+                _album.thumbnail?.urlHigh ??
+                _album.thumbnail?.url ??
                 '';
           },
           builder: (context, imageUrl) {
@@ -190,7 +230,7 @@ class _AlbumViewState extends State<AlbumView> {
                   imageFilter: ImageFilter.blur(sigmaX: 80, sigmaY: 80),
                   child: LoadImageCached(
                     imageUrl: imageUrl,
-                    fallbackUrl: widget.album.thumbnail?.url,
+                    fallbackUrl: _album.thumbnail?.url,
                     fit: BoxFit.cover,
                   ),
                 ),
@@ -224,14 +264,14 @@ class _AlbumViewState extends State<AlbumView> {
         bloc: _contentBloc,
         builder: (context, state) {
           final details = state.albumDetails;
-          final albumSummary = details?.summary ?? widget.album;
+          final albumSummary = details?.summary ?? _album;
           final tracks = details?.tracks.items ?? [];
           final status = state.albumDetailStatus;
 
           final imageUrl = albumSummary.thumbnail?.urlHigh ??
               albumSummary.thumbnail?.url ??
-              widget.album.thumbnail?.urlHigh ??
-              widget.album.thumbnail?.url ??
+              _album.thumbnail?.urlHigh ??
+              _album.thumbnail?.url ??
               '';
 
           final albumArtists = albumSummary.artists
@@ -249,17 +289,22 @@ class _AlbumViewState extends State<AlbumView> {
           }
           if (cleanSubtitle != null) metaParts.add(cleanSubtitle);
 
+          final mobile = MediaQuery.sizeOf(context).width < 750;
           return CustomScrollView(
             controller: _scrollController,
             physics: const BouncingScrollPhysics(),
             slivers: [
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.only(top: 100),
+                  padding: EdgeInsets.only(
+                      top: MediaQuery.paddingOf(context).top + 68),
                   child: LayoutBuilder(
                     builder: (context, constraints) {
                       return _AlbumHeaderContent(
-                        isMobile: constraints.maxWidth < 750,
+                        isMobile: mobile,
+                        covers: _covers,
+                        albums: widget.albums,
+                        onSelect: _selectAlbum,
                         constraints: constraints,
                         imageUrl: imageUrl,
                         fallbackUrl: albumSummary.thumbnail?.url,
@@ -284,34 +329,43 @@ class _AlbumViewState extends State<AlbumView> {
                       status == DetailStatus.loadingMore) &&
                   tracks.isNotEmpty)
                 SliverPadding(
-                  padding: const EdgeInsets.only(top: 24, bottom: 120),
+                  padding: EdgeInsets.only(top: mobile ? 0 : 24, bottom: 120),
                   sliver: SliverList(
                     delegate: SliverChildBuilderDelegate(
                       (context, index) {
                         final song = tracks[index];
-                        return AnimatedListItem(
-                          index: index,
-                          child: SongCardWidget(
-                            index: index + 1,
-                            song: song,
-                            onOptionsTap: () => showMoreBottomSheet(
-                              context,
-                              song,
-                              showDelete: false,
-                              showSinglePlay: true,
-                            ),
-                            onTap: () => context
-                                .read<BloomeePlayerCubit>()
-                                .bloomeePlayer
-                                .loadPlaylist(
-                                  Playlist(
-                                      tracks: tracks,
-                                      title: albumSummary.title),
-                                  doPlay: true,
-                                  idx: index,
+                        return ColoredBox(
+                            color: mobile
+                                ? const Color(0xff515155)
+                                : Colors.transparent,
+                            child: AnimatedListItem(
+                              index: index,
+                              child: SongCardWidget(
+                                index: index + 1,
+                                albumRow: mobile,
+                                trailing: mobile
+                                    ? _TrackBookmark(
+                                        key: ValueKey(song.id), track: song)
+                                    : null,
+                                song: song,
+                                onOptionsTap: () => showMoreBottomSheet(
+                                  context,
+                                  song,
+                                  showDelete: false,
+                                  showSinglePlay: true,
                                 ),
-                          ),
-                        );
+                                onTap: () => context
+                                    .read<BloomeePlayerCubit>()
+                                    .bloomeePlayer
+                                    .loadPlaylist(
+                                      Playlist(
+                                          tracks: tracks,
+                                          title: albumSummary.title),
+                                      doPlay: true,
+                                      idx: index,
+                                    ),
+                              ),
+                            ));
                       },
                       childCount: tracks.length,
                       addRepaintBoundaries:
@@ -367,6 +421,9 @@ class _AlbumViewState extends State<AlbumView> {
 
 class _AlbumHeaderContent extends StatelessWidget {
   final bool isMobile;
+  final List<AlbumSummary> albums;
+  final PageController covers;
+  final ValueChanged<int> onSelect;
   final BoxConstraints constraints;
   final String imageUrl;
   final String? fallbackUrl;
@@ -383,6 +440,9 @@ class _AlbumHeaderContent extends StatelessWidget {
 
   const _AlbumHeaderContent({
     required this.isMobile,
+    required this.albums,
+    required this.covers,
+    required this.onSelect,
     required this.constraints,
     required this.imageUrl,
     this.fallbackUrl,
@@ -401,19 +461,118 @@ class _AlbumHeaderContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (isMobile) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            _buildCover(),
-            const SizedBox(height: 24),
-            _buildInfo(isCentered: true),
-            const SizedBox(height: 24),
-            _buildActions(context, isCentered: true),
-          ],
-        ),
-      );
+      final l10n = AppLocalizations.of(context)!;
+      final size = (constraints.maxWidth * .70).clamp(0.0, 360.0);
+      return Column(children: [
+        if (albums.length < 2)
+          _buildCover()
+        else
+          SizedBox(
+            height: size,
+            child: PageView.builder(
+                controller: covers,
+                onPageChanged: onSelect,
+                itemCount: albums.length,
+                itemBuilder: (context, index) {
+                  final album = albums[index];
+                  final selected = album.id == albumId;
+                  return Center(
+                      child: AnimatedScale(
+                    duration: const Duration(milliseconds: 220),
+                    scale: selected ? 1 : .84,
+                    child: AnimatedOpacity(
+                        duration: const Duration(milliseconds: 220),
+                        opacity: selected ? 1 : .52,
+                        child: GestureDetector(
+                          onTap: selected
+                              ? null
+                              : () => covers.animateToPage(index,
+                                  duration: const Duration(milliseconds: 280),
+                                  curve: Curves.easeOutCubic),
+                          child: SizedBox.square(
+                              dimension: size,
+                              child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(20),
+                                  child: LoadImageCached(
+                                      imageUrl: selected
+                                          ? imageUrl
+                                          : album.thumbnail?.urlHigh ??
+                                              album.thumbnail?.url ??
+                                              '',
+                                      fallbackUrl: album.thumbnail?.url,
+                                      fit: BoxFit.cover))),
+                        )),
+                  ));
+                }),
+          ),
+        const SizedBox(height: 26),
+        Container(
+            decoration: recordPanel,
+            padding: const EdgeInsets.symmetric(horizontal: 22),
+            child: Column(children: [
+              const RecordHandle(),
+              Row(children: [
+                Expanded(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      Text(title,
+                          style: const TextStyle(
+                              fontSize: 30,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -.7,
+                              height: 1.1,
+                              color: Colors.white)),
+                      if (artists.isNotEmpty)
+                        Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Text(artists,
+                                style: const TextStyle(
+                                    fontSize: 16, color: Colors.white))),
+                    ])),
+                const SizedBox(width: 12),
+                DecoratedBox(
+                    decoration: silverDisc,
+                    child: IconButton(
+                      tooltip: l10n.playlistPlay,
+                      iconSize: 40,
+                      padding: const EdgeInsets.all(12),
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      color: Colors.black,
+                      onPressed: tracks.isEmpty
+                          ? null
+                          : () => context
+                              .read<BloomeePlayerCubit>()
+                              .bloomeePlayer
+                              .loadPlaylist(
+                                  Playlist(tracks: tracks, title: title),
+                                  doPlay: true,
+                                  idx: 0),
+                    )),
+              ]),
+              Row(children: [
+                Expanded(
+                    child: Text(meta,
+                        style: const TextStyle(
+                            fontSize: 13, color: Colors.white70))),
+                if (url != null)
+                  IconButton(
+                      tooltip: l10n.tooltipOpenOriginalLink,
+                      onPressed: () => launchUrl(Uri.parse(url!),
+                          mode: LaunchMode.externalApplication),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 20)),
+                IconButton(
+                    tooltip: isSaved
+                        ? l10n.tooltipRemoveFromLibrary
+                        : l10n.tooltipSaveToLibrary,
+                    onPressed: onToggleSave,
+                    icon: Icon(isSaved
+                        ? Icons.favorite_rounded
+                        : Icons.favorite_outline_rounded)),
+              ]),
+              const Divider(height: 1, color: Colors.white24),
+            ])),
+      ]);
     }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 48),
@@ -661,5 +820,47 @@ class _PremiumCircularButton extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class _TrackBookmark extends StatefulWidget {
+  final Track track;
+  const _TrackBookmark({super.key, required this.track});
+  @override
+  State<_TrackBookmark> createState() => _TrackBookmarkState();
+}
+
+class _TrackBookmarkState extends State<_TrackBookmark> {
+  late Future<bool> liked =
+      context.read<LibraryItemsCubit>().isTrackLiked(widget.track);
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return FutureBuilder<bool>(
+        future: liked,
+        builder: (context, snapshot) {
+          final saved = snapshot.data == true;
+          return IconButton(
+            tooltip: saved
+                ? l10n.tooltipRemoveFromLibrary
+                : l10n.tooltipSaveToLibrary,
+            onPressed: !snapshot.hasData
+                ? null
+                : () async {
+                    final library = context.read<LibraryItemsCubit>();
+                    await library.setTrackLiked(widget.track, !saved);
+                    if (mounted) {
+                      final updated = library.isTrackLiked(widget.track);
+                      setState(() {
+                        liked = updated;
+                      });
+                    }
+                  },
+            icon: Icon(
+                saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
+                size: 22,
+                color: Colors.white),
+          );
+        });
   }
 }
