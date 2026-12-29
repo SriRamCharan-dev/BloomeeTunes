@@ -1,13 +1,14 @@
 import 'dart:async';
 
+import 'package:Bloomee/blocs/dna/listening_dna_cubit.dart';
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/blocs/notification/notification_cubit.dart';
 import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/core/theme/liquid_surface.dart';
+import 'package:Bloomee/screens/screen/dna/wrapped_story_screen.dart';
 import 'package:Bloomee/screens/widgets/listening_dna_card.dart';
 import 'package:Bloomee/services/player/buds_auto_switch.dart';
-import 'package:Bloomee/services/recommendations/listening_dna.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
 import 'package:Bloomee/screens/screen/home_views/notification_view.dart';
 import 'package:Bloomee/screens/screen/home_views/setting_views/about.dart';
@@ -52,20 +53,12 @@ class _AfterglowSettingsTabState extends State<AfterglowSettingsTab> {
   bool _muted = false;
   double _lastNonZeroVol = 0.64;
   StreamSubscription<double>? _volSub;
-  late Future<ListeningDna> _dnaFuture;
-
-  void _reloadDna() {
-    if (!mounted) return;
-    setState(() {
-      _dnaFuture = loadListeningDna();
-    });
-  }
+  late final ListeningDnaCubit _dnaCubit;
 
   @override
   void initState() {
     super.initState();
-    _dnaFuture = loadListeningDna();
-    ListeningDna.revision.addListener(_reloadDna);
+    _dnaCubit = ListeningDnaCubit();
     try {
       final player = context.read<BloomeePlayerCubit>().bloomeePlayer;
       _volume = player.engine.volume.clamp(0.0, 1.0);
@@ -87,7 +80,7 @@ class _AfterglowSettingsTabState extends State<AfterglowSettingsTab> {
 
   @override
   void dispose() {
-    ListeningDna.revision.removeListener(_reloadDna);
+    _dnaCubit.close();
     _volSub?.cancel();
     super.dispose();
   }
@@ -168,8 +161,19 @@ class _AfterglowSettingsTabState extends State<AfterglowSettingsTab> {
                 ),
               ),
             ),
-            // Local Listening DNA liquid-glass card
-            ListeningDnaCard(future: _dnaFuture),
+            // Live-synchronized Listening DNA liquid-glass card -> Wrapped deck
+            BlocBuilder<ListeningDnaCubit, ListeningDnaState>(
+              bloc: _dnaCubit,
+              builder: (context, dnaState) => ListeningDnaCard(
+                state: dnaState,
+                onRetry: () => _dnaCubit.refresh(),
+                onOpenWrapped: () => WrappedStoryScreen.open(
+                  context,
+                  cubit: _dnaCubit,
+                  origin: const Alignment(0, -0.45),
+                ),
+              ),
+            ),
             const SizedBox(height: 14),
             // Card 1: Playback (Exact Afterglow card)
             _SettingsGlassCard(

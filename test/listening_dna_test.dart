@@ -156,4 +156,106 @@ void main() {
     expect(find.text('0 returning'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  test(
+      'ListeningDna v2 computes ranges, true discovery, multi-artist, loyalty, obsession, biggest day, stick rate, and tags',
+      () {
+    final now = DateTime(2026, 12, 28, 22, 0);
+    Track richTrack(
+      String id,
+      String title,
+      List<String> artists, {
+      String? album,
+    }) =>
+        Track(
+          id: id,
+          title: title,
+          artists: [
+            for (final name in artists) ArtistSummary(id: name, name: name),
+          ],
+          album: album == null
+              ? null
+              : AlbumSummary(id: album, title: album, artists: const []),
+          thumbnail: const Artwork(url: '', layout: ImageLayout.square),
+          isExplicit: false,
+        );
+
+    final hit = richTrack(
+      'p::hit',
+      'Midnight Drive',
+      ['Alpha', 'Beta'],
+      album: 'Night EP',
+    );
+    final other = richTrack('p::other', 'Solar', ['Gamma'], album: 'Day LP');
+    final brandNew = richTrack('p::new', 'Horizon', ['Delta'], album: 'New LP');
+
+    // Alpha & Beta were first heard 20 days ago (outside 7D window).
+    final allPlays = <(Track, DateTime)>[
+      (hit, DateTime(2026, 12, 8, 22, 0)),
+      (hit, DateTime(2026, 12, 27, 22, 10)),
+      (hit, DateTime(2026, 12, 27, 22, 30)),
+      (other, DateTime(2026, 12, 27, 23, 0)),
+      (brandNew, DateTime(2026, 12, 28, 22, 15)),
+    ];
+
+    final skips = <(Track, DateTime)>[
+      (other, DateTime(2026, 12, 27, 21, 0)),
+    ];
+
+    final dna = ListeningDna.compute(
+      plays: allPlays,
+      allTimePlays: allPlays,
+      favoriteCount: 3,
+      range: DnaTimeRange.week,
+      skips: skips,
+      genreByTrackId: const {
+        'p::hit': 'synthwave',
+        'p::other': 'Unknown',
+        'p::new': 'synthwave',
+      },
+      languageByTrackId: const {
+        'p::hit': 'english',
+        'p::other': 'english',
+      },
+      now: now,
+    );
+
+    // 7D window contains 4 plays: 3 on Dec 27, 1 on Dec 28.
+    expect(dna.totalPlays, 4);
+    expect(dna.distinctArtistCount, 4); // Alpha, Beta, Gamma, Delta
+    // Only Gamma & Delta were truly first-seen inside the 7D window.
+    expect(dna.firstPlays, 2);
+    expect(dna.returningPlays, 2);
+    expect(dna.discoveryPercent, 50);
+
+    // #1 artist loyalty: Alpha (and Beta) appeared in 2 of 4 plays = 50%.
+    expect(dna.topArtistSharePercent, 50);
+    // Multi-artist credit counts Beta alongside Alpha.
+    expect(
+      dna.topArtistsRanked.map((a) => a.name),
+      containsAll(['Alpha', 'Beta']),
+    );
+
+    // Single-track obsession: Midnight Drive played 2x inside 7D, peak 2x on Dec 27.
+    expect(dna.obsessionTrack, isNotNull);
+    expect(dna.obsessionTrack!.track.title, 'Midnight Drive');
+    expect(dna.obsessionTrack!.plays, 2);
+    expect(dna.obsessionTrack!.peakDayPlays, 2);
+
+    // Biggest listening day: Dec 27 with 3 plays.
+    expect(dna.biggestDay, isNotNull);
+    expect(dna.biggestDay!.date, DateTime(2026, 12, 27));
+    expect(dna.biggestDay!.plays, 3);
+
+    // Stick vs skip: 4 plays / (4 plays + 1 fast skip) = 80%.
+    expect(dna.fastSkipCount, 1);
+    expect(dna.stickRatePercent, 80);
+
+    // Tags: Synthwave (3) and English (3) kept; Unknown dropped.
+    expect(dna.topGenres.map((g) => g.label).toList(), ['Synthwave']);
+    expect(dna.topLanguages.map((l) => l.label).toList(), ['English']);
+    expect(dna.peakHour, 22);
+    expect(dna.topAlbums.first.title, 'Night EP');
+    expect(dna.personaTitle, isNotEmpty);
+  });
 }

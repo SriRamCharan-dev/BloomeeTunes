@@ -1,36 +1,86 @@
 import 'dart:math' as math;
 
+import 'package:Bloomee/blocs/dna/listening_dna_cubit.dart';
 import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/core/theme/liquid_surface.dart';
+import 'package:Bloomee/screens/screen/dna/wrapped_liquid_theme.dart';
+import 'package:Bloomee/services/recommendations/listen_stats_store.dart';
 import 'package:Bloomee/services/recommendations/listening_dna.dart';
 import 'package:flutter/material.dart';
 
-/// Redesigned dark liquid-glass **Listening DNA** report card shown at the top
-/// of Settings. All four sections derive from the same play history:
-/// 1. Top time-of-day mood (largest headline, violet panel + orbital art, 4 bars)
-/// 2. Favorite artists (ranked top 3 by play count with album thumbnails)
-/// 3. Listening streaks (large current streak, personal best, 7 day tiles)
-/// 4. Discovery ratio (lavender ring with centered percentage & play counts)
+/// Dark liquid-glass **Listening DNA** summary card shown at the top of
+/// Settings. Reacts live to the currently playing recording palette, animates
+/// changes without flashing a spinner, and launches the full-screen
+/// **Wrapped Story Deck** via [onOpenWrapped].
 class ListeningDnaCard extends StatelessWidget {
   final Future<ListeningDna>? future;
-  const ListeningDnaCard({super.key, this.future});
+  final ListeningDnaState? state;
+  final VoidCallback? onOpenWrapped;
+  final VoidCallback? onRetry;
+
+  const ListeningDnaCard({
+    super.key,
+    this.future,
+    this.state,
+    this.onOpenWrapped,
+    this.onRetry,
+  });
 
   static const _lavender = Color(0xFFC4B5FD);
   static const _pink = AppTheme.accentColor1; // #FFB2BE
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<ListeningDna>(
-      future: future ?? loadListeningDna(),
-      builder: (context, snapshot) {
-        final dna = snapshot.data;
-        return LiquidSurface(
-          borderRadius: BorderRadius.circular(26),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
-            child: dna == null
-                ? const SizedBox(
+    return RecordingReactiveScope(
+      child: Builder(
+        builder: (context) {
+          final reactive = RecordingReactiveScope.of(context);
+          final palette = reactive.palette;
+
+          if (state != null) {
+            return _buildCard(
+              dna: state!.dna,
+              isRefreshing: state!.isRefreshing,
+              error: state!.error,
+              palette: palette,
+              isPlaying: reactive.isPlaying,
+            );
+          }
+
+          return FutureBuilder<ListeningDna>(
+            future: future ?? loadListeningDna(),
+            builder: (context, snapshot) => _buildCard(
+              dna: snapshot.data,
+              isRefreshing: false,
+              error: snapshot.hasError
+                  ? 'Could not load listening history.'
+                  : null,
+              palette: palette,
+              isPlaying: reactive.isPlaying,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildCard({
+    required ListeningDna? dna,
+    required bool isRefreshing,
+    required String? error,
+    required WrappedPalette palette,
+    required bool isPlaying,
+  }) {
+    final radius = BorderRadius.circular(26);
+    Widget card = LiquidSurface(
+      borderRadius: radius,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+        child: dna == null
+            ? (error != null
+                ? _ErrorView(message: error, onRetry: onRetry)
+                : const SizedBox(
                     height: 180,
                     child: Center(
                       child: CircularProgressIndicator(
@@ -38,18 +88,80 @@ class ListeningDnaCard extends StatelessWidget {
                         color: _pink,
                       ),
                     ),
-                  )
-                : _ReportBody(dna: dna),
-          ),
-        );
-      },
+                  ))
+            : _ReportBody(
+                dna: dna,
+                palette: palette,
+                isRefreshing: isRefreshing,
+                isPlaying: isPlaying,
+                onOpenWrapped: onOpenWrapped,
+              ),
+      ),
+    );
+
+    if (onOpenWrapped != null && dna != null) {
+      card = AfterglowPressSurface(
+        key: const ValueKey('listening_dna_open_wrapped'),
+        borderRadius: radius,
+        pressScale: 0.988,
+        onTap: onOpenWrapped,
+        child: card,
+      );
+    }
+    return card;
+  }
+}
+
+class _ErrorView extends StatelessWidget {
+  final String message;
+  final VoidCallback? onRetry;
+  const _ErrorView({required this.message, this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 140,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontFamily: 'Gilroy',
+                fontSize: 13.5,
+                color: AppTheme.primaryColor1,
+              ),
+            ),
+            if (onRetry != null) ...[
+              const SizedBox(height: 10),
+              TextButton(
+                onPressed: onRetry,
+                child: const Text('Retry'),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
 
 class _ReportBody extends StatelessWidget {
   final ListeningDna dna;
-  const _ReportBody({required this.dna});
+  final WrappedPalette palette;
+  final bool isRefreshing;
+  final bool isPlaying;
+  final VoidCallback? onOpenWrapped;
+
+  const _ReportBody({
+    required this.dna,
+    required this.palette,
+    required this.isRefreshing,
+    required this.isPlaying,
+    this.onOpenWrapped,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -59,7 +171,7 @@ class _ReportBody extends StatelessWidget {
         final isDesktop = w >= 680;
         final sideBySideBottom = w >= 360;
 
-        final moodPanel = _MoodPanel(dna: dna);
+        final moodPanel = _MoodPanel(dna: dna, palette: palette);
         final artistsPanel = _ArtistsPanel(dna: dna);
         final streakPanel = _StreakPanel(dna: dna);
         final discoveryPanel = _DiscoveryPanel(dna: dna);
@@ -68,7 +180,24 @@ class _ReportBody extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            _Header(isDemo: dna.isDemo),
+            _Header(
+              isDemo: dna.isDemo,
+              isRefreshing: isRefreshing,
+              isPlaying: isPlaying,
+              accent: palette.accent,
+            ),
+            if (isRefreshing)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    minHeight: 2,
+                    color: palette.accent,
+                    backgroundColor: Colors.white.withValues(alpha: 0.08),
+                  ),
+                ),
+              ),
             const SizedBox(height: 12),
             if (isDesktop) ...[
               IntrinsicHeight(
@@ -115,7 +244,11 @@ class _ReportBody extends StatelessWidget {
               ],
             ],
             const SizedBox(height: 12),
-            _Footer(dna: dna),
+            _Footer(
+              dna: dna,
+              accent: palette.accent,
+              onOpenWrapped: onOpenWrapped,
+            ),
           ],
         );
       },
@@ -125,22 +258,57 @@ class _ReportBody extends StatelessWidget {
 
 class _Header extends StatelessWidget {
   final bool isDemo;
-  const _Header({required this.isDemo});
+  final bool isRefreshing;
+  final bool isPlaying;
+  final Color accent;
+
+  const _Header({
+    required this.isDemo,
+    required this.isRefreshing,
+    required this.isPlaying,
+    required this.accent,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final badgeText = isDemo ? 'Demo insights' : 'Local history';
     return Row(
       children: [
-        const Expanded(
-          child: Text(
-            'LISTENING DNA',
-            style: TextStyle(
-              fontFamily: 'Unageo',
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.5,
-              color: ListeningDnaCard._pink,
-            ),
+        Expanded(
+          child: Row(
+            children: [
+              const Flexible(
+                child: Text(
+                  'LISTENING DNA',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Unageo',
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.5,
+                    color: ListeningDnaCard._pink,
+                  ),
+                ),
+              ),
+              if (!isDemo && isPlaying) ...[
+                const SizedBox(width: 7),
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: accent,
+                    boxShadow: [
+                      BoxShadow(
+                        color: accent.withValues(alpha: 0.7),
+                        blurRadius: 6,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
         Container(
@@ -153,12 +321,14 @@ class _Header extends StatelessWidget {
             border: Border.all(
               color: isDemo
                   ? const Color(0x66C4B5FD)
-                  : Colors.white.withValues(alpha: 0.16),
+                  : (isRefreshing
+                      ? accent.withValues(alpha: 0.65)
+                      : Colors.white.withValues(alpha: 0.16)),
               width: 0.85,
             ),
           ),
           child: Text(
-            isDemo ? 'Demo insights' : 'Local history',
+            badgeText,
             style: TextStyle(
               fontFamily: 'Unageo',
               fontSize: 11,
@@ -175,30 +345,33 @@ class _Header extends StatelessWidget {
 
 class _MoodPanel extends StatelessWidget {
   final ListeningDna dna;
-  const _MoodPanel({required this.dna});
+  final WrappedPalette palette;
+  const _MoodPanel({required this.dna, required this.palette});
 
   @override
   Widget build(BuildContext context) {
     final maxCount = dna.windowCounts.fold<int>(0, math.max);
     final winnerIdx = dna.topMood.index;
 
-    return Container(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 620),
+      curve: Curves.easeInOutCubic,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: const Color(0x3EC4B5FD),
+          color: palette.rimSecondary.withValues(alpha: 0.34),
           width: 0.9,
         ),
-        gradient: const LinearGradient(
+        gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            Color(0xFF281B44),
-            Color(0xFF1A132C),
-            Color(0xFF141021),
+            Color.lerp(const Color(0xFF281B44), palette.glow, 0.42)!,
+            Color.lerp(const Color(0xFF1A132C), palette.spill, 0.32)!,
+            const Color(0xFF141021),
           ],
-          stops: [0.0, 0.55, 1.0],
+          stops: const [0.0, 0.55, 1.0],
         ),
       ),
       child: Stack(
@@ -297,7 +470,7 @@ class _MoodBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final barHeight = 8.0 + (ratio.clamp(0.0, 1.0) * 32.0);
+    final targetHeight = 8.0 + (ratio.clamp(0.0, 1.0) * 32.0);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -305,22 +478,29 @@ class _MoodBar extends StatelessWidget {
           height: 44,
           child: Align(
             alignment: Alignment.bottomCenter,
-            child: Container(
-              height: barHeight,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
-                color: isWinner
-                    ? ListeningDnaCard._pink
-                    : Colors.white.withValues(alpha: 0.14),
-                boxShadow: isWinner
-                    ? [
-                        BoxShadow(
-                          color: ListeningDnaCard._pink.withValues(alpha: 0.38),
-                          blurRadius: 12,
-                          offset: const Offset(0, 2),
-                        ),
-                      ]
-                    : null,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: targetHeight),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 480),
+              curve: Curves.easeOutCubic,
+              builder: (_, barHeight, __) => Container(
+                height: barHeight,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  color: isWinner
+                      ? ListeningDnaCard._pink
+                      : Colors.white.withValues(alpha: 0.14),
+                  boxShadow: isWinner
+                      ? [
+                          BoxShadow(
+                            color: ListeningDnaCard._pink.withValues(alpha: 0.38),
+                            blurRadius: 12,
+                            offset: const Offset(0, 2),
+                          ),
+                        ]
+                      : null,
+                ),
               ),
             ),
           ),
@@ -736,10 +916,16 @@ class _DiscoveryPanel extends StatelessWidget {
               SizedBox(
                 width: 68,
                 height: 68,
-                child: CustomPaint(
-                  key: const ValueKey('dna_discovery_ring'),
-                  painter: _DiscoveryRingPainter(
-                    ratio: dna.discoveryPercent / 100.0,
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween<double>(end: dna.discoveryPercent / 100.0),
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 520),
+                  curve: Curves.easeOutCubic,
+                  builder: (_, ratio, child) => CustomPaint(
+                    key: const ValueKey('dna_discovery_ring'),
+                    painter: _DiscoveryRingPainter(ratio: ratio),
+                    child: child,
                   ),
                   child: Center(
                     child: Text(
@@ -891,31 +1077,114 @@ class _SubPanel extends StatelessWidget {
 
 class _Footer extends StatelessWidget {
   final ListeningDna dna;
-  const _Footer({required this.dna});
+  final Color accent;
+  final VoidCallback? onOpenWrapped;
+
+  const _Footer({
+    required this.dna,
+    required this.accent,
+    this.onOpenWrapped,
+  });
 
   @override
   Widget build(BuildContext context) {
     final text = dna.isDemo
         ? 'Showing sample history (${dna.totalPlays} plays · ${dna.distinctArtistCount} artists). Plays you start replace it locally — no account or backend.'
         : 'Computed locally from ${dna.totalPlays} recorded plays. No account or backend history.';
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Icon(
-          dna.isDemo ? Icons.auto_awesome_rounded : Icons.lock_outline_rounded,
-          size: 13,
-          color: dna.isDemo ? ListeningDnaCard._lavender : AppTheme.mutedColor,
+        ValueListenableBuilder<ActiveSessionProgress>(
+          valueListenable: ListenStatsStore.activeSession,
+          builder: (_, session, __) {
+            if (!session.playing || session.elapsedMs < 1000) {
+              return const SizedBox.shrink();
+            }
+            final secs = (session.elapsedMs / 1000).floor();
+            final mins = secs ~/ 60;
+            final rem = secs % 60;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Icon(Icons.graphic_eq_rounded, size: 13, color: accent),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Live session · ${mins}m ${rem.toString().padLeft(2, '0')}s tracked',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'Unageo',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: accent,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
         ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            text,
-            style: const TextStyle(
-              fontFamily: 'Gilroy',
-              fontSize: 11.5,
-              height: 1.32,
-              color: Color(0xFFAFA8C4),
+        Row(
+          children: [
+            Icon(
+              dna.isDemo
+                  ? Icons.auto_awesome_rounded
+                  : Icons.lock_outline_rounded,
+              size: 13,
+              color:
+                  dna.isDemo ? ListeningDnaCard._lavender : AppTheme.mutedColor,
             ),
-          ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                text,
+                style: const TextStyle(
+                  fontFamily: 'Gilroy',
+                  fontSize: 11.5,
+                  height: 1.32,
+                  color: Color(0xFFAFA8C4),
+                ),
+              ),
+            ),
+            if (onOpenWrapped != null) ...[
+              const SizedBox(width: 10),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(999),
+                  color: accent.withValues(alpha: 0.16),
+                  border: Border.all(
+                    color: accent.withValues(alpha: 0.50),
+                    width: 0.85,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Open Wrapped',
+                      style: TextStyle(
+                        fontFamily: 'Unageo',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.primaryColor1,
+                      ),
+                    ),
+                    const SizedBox(width: 3),
+                    Icon(
+                      Icons.arrow_forward_rounded,
+                      size: 13,
+                      color: accent,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
         ),
       ],
     );
