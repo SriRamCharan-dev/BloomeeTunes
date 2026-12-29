@@ -20,6 +20,7 @@ import 'package:go_router/go_router.dart';
 import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/screens/screen/local_music_screen.dart';
 import 'package:Bloomee/screens/screen/offline_screen.dart';
+import 'package:Bloomee/screens/screen/library_views/smart_playlists_section.dart';
 import 'package:Bloomee/blocs/library/cubit/library_items_cubit.dart';
 import 'package:Bloomee/core/constants/route_paths.dart';
 import 'package:Bloomee/screens/widgets/create_playlist_bottomsheet.dart';
@@ -56,6 +57,7 @@ class _LibraryScreenViewState extends State<_LibraryScreenView> {
   final ValueNotifier<String> _searchQuery = ValueNotifier('');
   bool _isSearching = false;
   bool _isReordering = false;
+  int _selectedTab = 0;
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   final FocusNode _reorderFocusNode = FocusNode(debugLabel: 'libraryReorder');
@@ -160,11 +162,60 @@ class _LibraryScreenViewState extends State<_LibraryScreenView> {
               );
             }
 
+            final pillRail = SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: AfterglowSelectionPillRail(
+                  labels: const ['Playlists', 'Smart', 'Local', 'Offline'],
+                  selectedIndex: _selectedTab,
+                  onSelected: (idx) {
+                    if (idx == 0) {
+                      setState(() => _selectedTab = 0);
+                    } else if (idx == 1) {
+                      setState(() {
+                        _isReordering = false;
+                        _isSearching = false;
+                        _selectedTab = 1;
+                      });
+                    } else if (idx == 2) {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const LocalMusicScreen(),
+                        ),
+                      );
+                    } else if (idx == 3) {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const OfflineScreen(),
+                        ),
+                      );
+                    }
+                  },
+                ),
+              ),
+            );
+
+            if (_selectedTab == 1) {
+              return CustomScrollView(
+                physics: const BouncingScrollPhysics(),
+                slivers: [
+                  customDiscoverBar(context),
+                  pillRail,
+                  const SliverToBoxAdapter(
+                    child: SmartPlaylistsSection(),
+                  ),
+                ],
+              );
+            }
+
             if (itemsState.playlists.isEmpty) {
               return CustomScrollView(
                 physics: const BouncingScrollPhysics(),
                 slivers: [
                   customDiscoverBar(context),
+                  pillRail,
                   SliverFillRemaining(
                     child: Center(
                       child: SignBoardWidget(
@@ -197,32 +248,7 @@ class _LibraryScreenViewState extends State<_LibraryScreenView> {
                   physics: const BouncingScrollPhysics(),
                   slivers: [
                     customDiscoverBar(context),
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: AfterglowSelectionPillRail(
-                          labels: const ['Playlists', 'Local', 'Offline'],
-                          selectedIndex: 0,
-                          onSelected: (idx) {
-                            if (idx == 1) {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => const LocalMusicScreen(),
-                                ),
-                              );
-                            } else if (idx == 2) {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => const OfflineScreen(),
-                                ),
-                              );
-                            }
-                          },
-                        ),
-                      ),
-                    ),
+                    pillRail,
                     if (_isSearching)
                       SliverToBoxAdapter(
                         child: _buildSearchBar(),
