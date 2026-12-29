@@ -4,6 +4,7 @@ import 'package:Bloomee/blocs/dna/listening_dna_cubit.dart';
 import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/core/theme/liquid_surface.dart';
+import 'package:Bloomee/screens/screen/dna/artist_deep_dive_sheet.dart';
 import 'package:Bloomee/screens/screen/dna/wrapped_liquid_theme.dart';
 import 'package:Bloomee/services/recommendations/listen_stats_store.dart';
 import 'package:Bloomee/services/recommendations/listening_dna.dart';
@@ -648,11 +649,12 @@ class _ArtistsPanel extends StatelessWidget {
             Column(
               children: [
                 for (var i = 0; i < dna.topArtists.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 9),
+                  if (i > 0) const SizedBox(height: 7),
                   _ArtistRow(
                     rank: i + 1,
                     artist: dna.topArtists[i],
                     share: dna.topArtists[i].plays / math.max(1, maxPlays),
+                    isDemo: dna.isDemo,
                   ),
                 ],
               ],
@@ -667,95 +669,117 @@ class _ArtistRow extends StatelessWidget {
   final int rank;
   final ListeningDnaArtist artist;
   final double share;
+  final bool isDemo;
 
   const _ArtistRow({
     required this.rank,
     required this.artist,
     required this.share,
+    required this.isDemo,
   });
 
   @override
   Widget build(BuildContext context) {
     final playLabel = artist.plays == 1 ? '1 play' : '${artist.plays} plays';
-    return Row(
-      children: [
-        SizedBox(
-          width: 16,
-          child: Text(
-            '$rank',
-            style: TextStyle(
-              fontFamily: 'Unageo',
-              fontSize: 12.5,
-              fontWeight: FontWeight.w800,
-              fontFeatures: const [FontFeature.tabularFigures()],
-              color: rank == 1 ? ListeningDnaCard._pink : AppTheme.mutedColor,
-            ),
-          ),
-        ),
-        const SizedBox(width: 6),
-        AfterglowArtworkBox(
-          imageUrl: artist.artworkUrl,
-          fallbackUrl: artist.fallbackArtworkUrl,
-          width: 36,
-          height: 36,
-          radius: 9,
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                artist.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+    return AfterglowPressSurface(
+      borderRadius: BorderRadius.circular(12),
+      pressScale: 0.97,
+      onTap: () => ArtistDeepDiveSheet.open(
+        context,
+        artist: artist,
+        isDemo: isDemo,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 16,
+              child: Text(
+                '$rank',
+                style: TextStyle(
                   fontFamily: 'Unageo',
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: AppTheme.primaryColor1,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color:
+                      rank == 1 ? ListeningDnaCard._pink : AppTheme.mutedColor,
                 ),
               ),
-              const SizedBox(height: 4),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: SizedBox(
-                  height: 3,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ColoredBox(color: Colors.white.withValues(alpha: 0.10)),
-                      FractionallySizedBox(
-                        alignment: Alignment.centerLeft,
-                        widthFactor: share.clamp(0.12, 1.0),
-                        child: ColoredBox(
-                          color: rank == 1
-                              ? ListeningDnaCard._pink
-                              : ListeningDnaCard._lavender.withValues(
-                                  alpha: 0.72,
-                                ),
-                        ),
-                      ),
-                    ],
+            ),
+            const SizedBox(width: 6),
+            AfterglowArtworkBox(
+              imageUrl: artist.artworkUrl,
+              fallbackUrl: artist.fallbackArtworkUrl,
+              width: 36,
+              height: 36,
+              radius: 9,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    artist.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontFamily: 'Unageo',
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.primaryColor1,
+                    ),
                   ),
-                ),
+                  const SizedBox(height: 4),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: SizedBox(
+                      height: 3,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ColoredBox(
+                              color: Colors.white.withValues(alpha: 0.10)),
+                          FractionallySizedBox(
+                            alignment: Alignment.centerLeft,
+                            widthFactor: share.clamp(0.12, 1.0),
+                            child: ColoredBox(
+                              color: rank == 1
+                                  ? ListeningDnaCard._pink
+                                  : ListeningDnaCard._lavender.withValues(
+                                      alpha: 0.72,
+                                    ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              playLabel,
+              style: const TextStyle(
+                fontFamily: 'Gilroy',
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                fontFeatures: [FontFeature.tabularFigures()],
+                color: AppTheme.primaryColor2,
+              ),
+            ),
+            const SizedBox(width: 2),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 16,
+              color: Colors.white.withValues(alpha: 0.34),
+            ),
+          ],
         ),
-        const SizedBox(width: 10),
-        Text(
-          playLabel,
-          style: const TextStyle(
-            fontFamily: 'Gilroy',
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            fontFeatures: [FontFeature.tabularFigures()],
-            color: AppTheme.primaryColor2,
-          ),
-        ),
-      ],
+      ),
     );
   }
 }

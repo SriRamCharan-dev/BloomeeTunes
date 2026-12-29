@@ -6,6 +6,7 @@ import 'package:Bloomee/core/models/media_playlist_model.dart';
 import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/core/theme/liquid_surface.dart';
+import 'package:Bloomee/screens/screen/dna/artist_deep_dive_sheet.dart';
 import 'package:Bloomee/screens/screen/dna/wrapped_liquid_theme.dart';
 import 'package:Bloomee/services/recommendations/listen_stats_store.dart';
 import 'package:Bloomee/services/recommendations/listening_dna.dart';
@@ -802,12 +803,17 @@ class WrappedArtistsCard extends StatelessWidget {
           ),
         const SizedBox(height: 18),
         for (var i = 0; i < artists.length; i++) ...[
-          if (i > 0) const SizedBox(height: 11),
+          if (i > 0) const SizedBox(height: 8),
           _WrappedArtistRow(
             rank: i + 1,
             artist: artists[i],
             share: artists[i].plays / math.max(1, maxPlays),
             palette: palette,
+            onTap: () => ArtistDeepDiveSheet.open(
+              context,
+              artist: artists[i],
+              isDemo: dna.isDemo,
+            ),
           ),
         ],
       ],
@@ -820,97 +826,115 @@ class _WrappedArtistRow extends StatelessWidget {
   final ListeningDnaArtist artist;
   final double share;
   final WrappedPalette palette;
+  final VoidCallback onTap;
 
   const _WrappedArtistRow({
     required this.rank,
     required this.artist,
     required this.share,
     required this.palette,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final minLabel =
         artist.trackedMinutes > 0 ? ' · ${artist.trackedMinutes}m' : '';
-    return Row(
-      children: [
-        SizedBox(
-          width: 20,
-          child: Text(
-            '$rank',
-            style: TextStyle(
-              fontFamily: 'Unageo',
-              fontSize: 14,
-              fontWeight: FontWeight.w800,
-              fontFeatures: const [FontFeature.tabularFigures()],
-              color: rank == 1 ? palette.accent : Colors.white54,
-            ),
-          ),
-        ),
-        AfterglowArtworkBox(
-          imageUrl: artist.artworkUrl,
-          fallbackUrl: artist.fallbackArtworkUrl,
-          width: 44,
-          height: 44,
-          radius: 12,
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      artist.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: 'Unageo',
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.primaryColor1,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    '${artist.plays}$minLabel',
-                    style: _legendStyle,
-                  ),
-                ],
+    return AfterglowPressSurface(
+      borderRadius: BorderRadius.circular(14),
+      pressScale: 0.975,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 2),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 20,
+              child: Text(
+                '$rank',
+                style: TextStyle(
+                  fontFamily: 'Unageo',
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: rank == 1 ? palette.accent : Colors.white54,
+                ),
               ),
-              const SizedBox(height: 6),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: SizedBox(
-                  height: 5,
-                  child: Stack(
-                    fit: StackFit.expand,
+            ),
+            AfterglowArtworkBox(
+              imageUrl: artist.artworkUrl,
+              fallbackUrl: artist.fallbackArtworkUrl,
+              width: 44,
+              height: 44,
+              radius: 12,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     children: [
-                      ColoredBox(color: Colors.white.withValues(alpha: 0.10)),
-                      TweenAnimationBuilder<double>(
-                        tween: Tween<double>(end: share.clamp(0.08, 1.0)),
-                        duration: const Duration(milliseconds: 520),
-                        curve: Curves.easeOutCubic,
-                        builder: (_, w, __) => FractionallySizedBox(
-                          alignment: Alignment.centerLeft,
-                          widthFactor: w,
-                          child: ColoredBox(
-                            color: rank == 1
-                                ? palette.accent
-                                : palette.rimSecondary.withValues(alpha: 0.72),
+                      Expanded(
+                        child: Text(
+                          artist.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'Unageo',
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.primaryColor1,
                           ),
                         ),
                       ),
+                      Text(
+                        '${artist.plays}$minLabel',
+                        style: _legendStyle,
+                      ),
                     ],
                   ),
-                ),
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: SizedBox(
+                      height: 5,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ColoredBox(
+                              color: Colors.white.withValues(alpha: 0.10)),
+                          TweenAnimationBuilder<double>(
+                            tween: Tween<double>(end: share.clamp(0.08, 1.0)),
+                            duration: const Duration(milliseconds: 520),
+                            curve: Curves.easeOutCubic,
+                            builder: (_, w, __) => FractionallySizedBox(
+                              alignment: Alignment.centerLeft,
+                              widthFactor: w,
+                              child: ColoredBox(
+                                color: rank == 1
+                                    ? palette.accent
+                                    : palette.rimSecondary
+                                        .withValues(alpha: 0.72),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 6),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 18,
+              color: Colors.white.withValues(alpha: 0.36),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
