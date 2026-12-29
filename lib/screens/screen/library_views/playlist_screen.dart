@@ -15,6 +15,8 @@ import 'package:Bloomee/core/models/media_playlist_model.dart';
 import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
+import 'package:Bloomee/services/db/db_provider.dart';
+import 'package:Bloomee/services/recommendations/recent_collections_store.dart';
 import 'package:Bloomee/screens/screen/library_views/more_opts_sheet.dart';
 import 'package:Bloomee/screens/widgets/animated_list_item.dart';
 import 'package:Bloomee/screens/widgets/artwork_ambient_background.dart';
@@ -131,9 +133,33 @@ class _PlaylistViewState extends State<PlaylistView> {
     return Playlist(tracks: full.tracks, title: full.title);
   }
 
+  void _recordRecent(Playlist playlist) {
+    final isLiked = playlist.title == DBProvider.likedPlaylist;
+    final art = playlist.tracks.isNotEmpty
+        ? (playlist.tracks.first.thumbnail.urlHigh ??
+            playlist.tracks.first.thumbnail.url)
+        : '';
+    final fallback =
+        playlist.tracks.isNotEmpty ? playlist.tracks.first.thumbnail.urlLow : null;
+    RecentCollectionsStore.record(RecentCollectionEntry(
+      type: isLiked
+          ? RecentCollectionType.liked
+          : RecentCollectionType.localPlaylist,
+      id: playlist.title,
+      title: isLiked ? 'Liked Songs' : playlist.title,
+      subtitle: isLiked
+          ? '${playlist.tracks.length} ${playlist.tracks.length == 1 ? 'song' : 'songs'}'
+          : 'Playlist',
+      imageUrl: art,
+      fallbackUrl: fallback,
+      playedAt: DateTime.now(),
+    ));
+  }
+
   Future<void> _playAt(int index) async {
     final playlist = await _fullPlaylist();
     if (playlist == null || !mounted) return;
+    _recordRecent(playlist);
     await context
         .read<BloomeePlayerCubit>()
         .bloomeePlayer
@@ -143,6 +169,7 @@ class _PlaylistViewState extends State<PlaylistView> {
   Future<void> _shuffle() async {
     final playlist = await _fullPlaylist();
     if (playlist == null || !mounted) return;
+    _recordRecent(playlist);
     await context
         .read<BloomeePlayerCubit>()
         .bloomeePlayer
@@ -152,6 +179,7 @@ class _PlaylistViewState extends State<PlaylistView> {
   Future<void> _playOrResume() async {
     final playlist = await _fullPlaylist();
     if (playlist == null || !mounted) return;
+    _recordRecent(playlist);
     await context
         .read<BloomeePlayerCubit>()
         .bloomeePlayer

@@ -5,6 +5,7 @@ import 'package:Bloomee/screens/widgets/record_panel.dart';
 
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/core/di/service_locator.dart';
+import 'package:Bloomee/services/recommendations/recent_collections_store.dart';
 import 'package:Bloomee/core/events/global_event_bus.dart';
 import 'package:Bloomee/core/models/exported.dart';
 import 'package:Bloomee/core/models/media_playlist_model.dart';
@@ -336,16 +337,33 @@ class _AlbumViewState extends State<AlbumView> {
                                       showDelete: false,
                                       showSinglePlay: true,
                                     ),
-                                    onTap: () => context
-                                        .read<BloomeePlayerCubit>()
-                                        .bloomeePlayer
-                                        .loadPlaylist(
-                                          Playlist(
-                                              tracks: tracks,
-                                              title: albumSummary.title),
-                                          doPlay: true,
-                                          idx: index,
+                                    onTap: () {
+                                      RecentCollectionsStore.record(
+                                        RecentCollectionEntry(
+                                          type: RecentCollectionType.album,
+                                          id: albumSummary.id,
+                                          pluginId: widget.pluginId,
+                                          title: albumSummary.title,
+                                          subtitle: albumArtists.isNotEmpty
+                                              ? albumArtists
+                                              : 'Album',
+                                          imageUrl: imageUrl,
+                                          fallbackUrl:
+                                              albumSummary.thumbnail?.url,
+                                          playedAt: DateTime.now(),
                                         ),
+                                      );
+                                      context
+                                          .read<BloomeePlayerCubit>()
+                                          .bloomeePlayer
+                                          .loadPlaylist(
+                                            Playlist(
+                                                tracks: tracks,
+                                                title: albumSummary.title),
+                                            doPlay: true,
+                                            idx: index,
+                                          );
+                                    },
                                   ),
                                 ),
                               ),
@@ -535,13 +553,27 @@ class _AlbumHeaderContent extends StatelessWidget {
                   color: Colors.white,
                   onPressed: tracks.isEmpty
                       ? null
-                      : () => context
-                          .read<BloomeePlayerCubit>()
-                          .bloomeePlayer
-                          .loadPlaylist(
-                              Playlist(tracks: tracks, title: title),
-                              doPlay: true,
-                              idx: 0),
+                      : () {
+                          RecentCollectionsStore.record(
+                            RecentCollectionEntry(
+                              type: RecentCollectionType.album,
+                              id: albumId,
+                              pluginId: pluginId,
+                              title: title,
+                              subtitle: artists.isNotEmpty ? artists : 'Album',
+                              imageUrl: imageUrl,
+                              fallbackUrl: fallbackUrl,
+                              playedAt: DateTime.now(),
+                            ),
+                          );
+                          context
+                              .read<BloomeePlayerCubit>()
+                              .bloomeePlayer
+                              .loadPlaylist(
+                                  Playlist(tracks: tracks, title: title),
+                                  doPlay: true,
+                                  idx: 0);
+                        },
                 ),
               ]),
               Row(children: [
@@ -691,12 +723,25 @@ class _AlbumHeaderContent extends StatelessWidget {
       children: [
         _PremiumPlayButton(
           isEmpty: tracks.isEmpty,
-          onTap: () =>
-              context.read<BloomeePlayerCubit>().bloomeePlayer.loadPlaylist(
-                    Playlist(tracks: tracks, title: title),
-                    doPlay: true,
-                    idx: 0,
-                  ),
+          onTap: () {
+            RecentCollectionsStore.record(
+              RecentCollectionEntry(
+                type: RecentCollectionType.album,
+                id: albumId,
+                pluginId: pluginId,
+                title: title,
+                subtitle: artists.isNotEmpty ? artists : 'Album',
+                imageUrl: imageUrl,
+                fallbackUrl: fallbackUrl,
+                playedAt: DateTime.now(),
+              ),
+            );
+            context.read<BloomeePlayerCubit>().bloomeePlayer.loadPlaylist(
+                  Playlist(tracks: tracks, title: title),
+                  doPlay: true,
+                  idx: 0,
+                );
+          },
         ),
         _PremiumCircularButton(
           icon:

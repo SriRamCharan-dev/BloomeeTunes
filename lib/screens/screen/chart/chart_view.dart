@@ -20,6 +20,7 @@ import 'package:Bloomee/screens/widgets/sign_board_widget.dart';
 import 'package:Bloomee/screens/widgets/snackbar.dart';
 import 'package:Bloomee/services/meta_resolver/chart_item_resolver.dart';
 import 'package:Bloomee/services/meta_resolver/cross_plugin_resolver.dart';
+import 'package:Bloomee/services/recommendations/recent_collections_store.dart';
 import 'package:Bloomee/utils/load_image.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:flutter/material.dart';
@@ -230,6 +231,18 @@ class _ChartScreenBodyState extends State<_ChartScreenBody> {
       return;
     }
 
+    RecentCollectionsStore.record(
+      RecentCollectionEntry(
+        type: RecentCollectionType.chart,
+        id: widget.chartId,
+        pluginId: widget.pluginId,
+        title: widget.chartTitle,
+        subtitle: 'Top Chart',
+        imageUrl: track.thumbnail.url,
+        fallbackUrl: track.thumbnail.urlLow,
+        playedAt: DateTime.now(),
+      ),
+    );
     context.read<BloomeePlayerCubit>().bloomeePlayer.loadPlaylist(
           Playlist(tracks: [track], title: widget.chartTitle),
           doPlay: true,
