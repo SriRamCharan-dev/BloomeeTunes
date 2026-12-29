@@ -16,10 +16,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:icons_plus/icons_plus.dart';
 
-/// Charts from the first chart-provider plugin, as a sliding carousel.
+/// Charts from the selected (or first) chart-provider plugin, as a sliding carousel.
 class ChartCarousel extends StatefulWidget {
   final HomeMetrics metrics;
-  const ChartCarousel({super.key, required this.metrics});
+  final String? pluginId;
+  final int refreshTick;
+  final double topPadding;
+
+  const ChartCarousel({
+    super.key,
+    required this.metrics,
+    this.pluginId,
+    this.refreshTick = 0,
+    this.topPadding = 20,
+  });
 
   @override
   State<ChartCarousel> createState() => _ChartCarouselState();
@@ -35,13 +45,34 @@ class _ChartCarouselState extends State<ChartCarousel> {
     _load(context.read<PluginBloc>().state);
   }
 
-  void _load(PluginState plugins) {
+  @override
+  void didUpdateWidget(covariant ChartCarousel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pluginId != widget.pluginId ||
+        oldWidget.refreshTick != widget.refreshTick) {
+      _load(
+        context.read<PluginBloc>().state,
+        force: oldWidget.refreshTick != widget.refreshTick,
+      );
+    }
+  }
+
+  void _load(PluginState plugins, {bool force = false}) {
     final providers = plugins.loadedChartProviders;
     if (providers.isEmpty) {
       _charts.add(const ClearCharts());
-    } else if (_charts.state.activePluginId != providers.first.manifest.id ||
+      return;
+    }
+    final preferred = widget.pluginId;
+    final targetId = (preferred != null &&
+            preferred.isNotEmpty &&
+            providers.any((p) => p.manifest.id == preferred))
+        ? preferred
+        : providers.first.manifest.id;
+    if (force ||
+        _charts.state.activePluginId != targetId ||
         _charts.state.chartsStatus == ChartStatus.initial) {
-      _charts.add(LoadCharts(pluginId: providers.first.manifest.id));
+      _charts.add(LoadCharts(pluginId: targetId));
     }
   }
 
@@ -79,7 +110,7 @@ class _ChartCarouselState extends State<ChartCarousel> {
             // Keep the space while charts load so the page doesn't jump.
             return state.chartsStatus == ChartStatus.loading
                 ? Padding(
-                    padding: const EdgeInsets.only(top: 20),
+                    padding: EdgeInsets.only(top: widget.topPadding),
                     child: _CarouselSkeleton(metrics: m),
                   )
                 : const SizedBox.shrink();
@@ -94,7 +125,7 @@ class _ChartCarouselState extends State<ChartCarousel> {
               ];
               if (charts.isEmpty) return const SizedBox.shrink();
               return Padding(
-                padding: const EdgeInsets.only(top: 20),
+                padding: EdgeInsets.only(top: widget.topPadding),
                 child: ChartCarouselView(
                   charts: charts,
                   height: m.chartHeight,
