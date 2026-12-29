@@ -268,11 +268,23 @@ void main() {
   });
 
   testWidgets(
-      'empty timed data falls back to selectable plain lyrics on narrow windows',
+      'empty timed data falls back to selectable plain lyric lines on narrow windows',
       (tester) async {
     await mount(tester, plain: true);
-    expect(find.byType(SelectableText), findsOneWidget);
     expect(find.byType(FullscreenSyncedLyrics), findsNothing);
+    expect(find.text('First line'), findsOneWidget);
+    expect(find.text('Second line'), findsOneWidget);
+    expect(find.text('Third line'), findsOneWidget);
+
+    await tester.longPress(find.text('First line'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 4 selected'), findsOneWidget);
+    expect(find.text('Create Card'), findsOneWidget);
+
+    await tester.tap(find.text('Second line'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 4 selected'), findsOneWidget);
+
     for (final size in [
       const Size(900, 600),
       const Size(600, 800),

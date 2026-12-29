@@ -7,11 +7,14 @@ import 'package:Bloomee/core/adapters/track_adapter.dart';
 import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
+import 'package:Bloomee/screens/screen/player_views/lyric_card_models.dart';
+import 'package:Bloomee/screens/screen/player_views/lyric_card_sheet.dart';
 import 'package:Bloomee/screens/screen/player_views/lyrics_search.dart';
 import 'package:Bloomee/screens/widgets/artwork_ambient_background.dart';
 import 'package:Bloomee/screens/widgets/player_progress_bar.dart';
 import 'package:Bloomee/screens/widgets/media_metadata_links.dart';
 import 'package:Bloomee/screens/widgets/play_pause_widget.dart';
+import 'package:Bloomee/screens/widgets/snackbar.dart';
 import 'package:Bloomee/screens/widgets/up_next_panel.dart';
 import 'package:Bloomee/screens/widgets/window_frame.dart';
 import 'package:Bloomee/utils/lyrics_timing.dart';
@@ -39,6 +42,7 @@ class _FullscreenLyricsViewState extends State<FullscreenLyricsView> {
   Duration _offset = Duration.zero;
   String? _trackId;
   Object? _document;
+  LyricSelectionRange? _selection;
 
   @override
   void initState() {
@@ -73,12 +77,64 @@ class _FullscreenLyricsViewState extends State<FullscreenLyricsView> {
         _editingTiming = false;
         _offset = Duration.zero;
         _document = null;
+        _selection = null;
       }
       if (document != null) _document = document;
       if (state is LyricsLoaded && (!_editingTiming || changedTrack)) {
         _offset = Duration(milliseconds: state.lyrics.offset ?? 0);
       }
     });
+  }
+
+  void _toggleLyricLine(int index) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _selection = LyricSelectionRange.toggle(_selection, index);
+    });
+  }
+
+  void _clearSelection() {
+    if (_selection == null) return;
+    setState(() => _selection = null);
+  }
+
+  List<String> _selectedLines(LyricsLoaded state) {
+    final sel = _selection;
+    if (sel == null) return const [];
+    final synced = state.lyrics.parsedLyrics?.lyrics;
+    if (synced != null && synced.isNotEmpty) {
+      return sel.extract([for (final l in synced) l.text]);
+    }
+    return sel.extract(splitPlainLyricLines(state.lyrics.lyricsPlain));
+  }
+
+  Future<void> _copySelection() async {
+    final state = context.read<LyricsCubit>().state;
+    if (state is! LyricsLoaded) return;
+    final lines = _selectedLines(state);
+    if (lines.isEmpty) return;
+    final artist = state.track.artists.map((a) => a.name).join(', ');
+    await Clipboard.setData(
+      ClipboardData(text: '${lines.join('\n')}\n\n— ${state.track.title}, $artist'),
+    );
+    SnackbarService.showMessage('Copied lyric quote');
+    _clearSelection();
+  }
+
+  Future<void> _openLyricCard() async {
+    final state = context.read<LyricsCubit>().state;
+    if (state is! LyricsLoaded) return;
+    final lines = _selectedLines(state);
+    if (lines.isEmpty) return;
+    final artist = state.track.artists.map((a) => a.name).join(', ');
+    await LyricCardSheet.open(
+      context,
+      lines: lines,
+      title: state.track.title,
+      artist: artist.isNotEmpty ? artist : 'Unknown artist',
+      artworkUrl: state.track.thumbnail.url,
+      fallbackArtworkUrl: state.track.thumbnail.urlLow,
+    );
   }
 
   void _cancelTiming() {
@@ -354,6 +410,24 @@ class _FullscreenLyricsViewState extends State<FullscreenLyricsView> {
                                     parentHeight: viewport.maxHeight,
                                     canBeHidden: true,
                                   ),
+                                if (_selection != null && !_lyricsOnly)
+                                  Positioned(
+                                    left: 16,
+                                    right: 16,
+                                    bottom: desktop ? 24 : 74,
+                                    child: Center(
+                                      child: ConstrainedBox(
+                                        constraints:
+                                            const BoxConstraints(maxWidth: 460),
+                                        child: _LyricSelectionBar(
+                                          count: _selection!.count,
+                                          onCancel: _clearSelection,
+                                          onCopy: _copySelection,
+                                          onCreateCard: _openLyricCard,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 if (_lyricsOnly)
                                   Positioned(
                                     top: MediaQuery.paddingOf(context).top + 8,
@@ -398,11 +472,20 @@ class _FullscreenLyricsViewState extends State<FullscreenLyricsView> {
               lyricOffset: _offset,
               isDesktop: desktop,
               showFollowButton: !_lyricsOnly,
+              selection: _selection,
+              onLongPressLine: _lyricsOnly ? null : _toggleLyricLine,
+              onTapLine: _selection == null ? null : _toggleLyricLine,
             );
           }
           if (state.lyrics.lyricsPlain.trim().isNotEmpty) {
             return _PlainLyrics(
-                key: key, text: state.lyrics.lyricsPlain, desktop: desktop);
+              key: key,
+              text: state.lyrics.lyricsPlain,
+              desktop: desktop,
+              selection: _selection,
+              onLongPressLine: _lyricsOnly ? null : _toggleLyricLine,
+              onTapLine: _selection == null ? null : _toggleLyricLine,
+            );
           }
         }
         return Center(
@@ -604,25 +687,162 @@ class _LyricsTransport extends StatelessWidget {
   }
 }
 
-class _PlainLyrics extends StatelessWidget {
-  final String text;
-  final bool desktop;
-  const _PlainLyrics({super.key, required this.text, required this.desktop});
+class _LyricSelectionBar extends StatelessWidget {
+  final int count;
+  final VoidCallback onCancel;
+  final VoidCallback onCopy;
+  final VoidCallback onCreateCard;
+
+  const _LyricSelectionBar({
+    required this.count,
+    required this.onCancel,
+    required this.onCopy,
+    required this.onCreateCard,
+  });
 
   @override
   Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+      decoration: AppTheme.glassPill(radius: 999).copyWith(
+        color: const Color(0xE6140F1C),
+        border: Border.all(
+          color: AppTheme.accentColor1.withValues(alpha: 0.45),
+          width: 0.9,
+        ),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: 'Cancel selection',
+            visualDensity: VisualDensity.compact,
+            onPressed: onCancel,
+            icon:
+                const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
+          ),
+          Expanded(
+            child: Text(
+              '$count / ${LyricSelectionRange.maxLines} selected',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontFamily: 'Unageo',
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.primaryColor1,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Copy selected lyrics',
+            visualDensity: VisualDensity.compact,
+            onPressed: onCopy,
+            icon:
+                const Icon(Icons.copy_rounded, color: Colors.white70, size: 19),
+          ),
+          const SizedBox(width: 4),
+          AfterglowPressSurface(
+            key: const ValueKey('lyrics_create_card_button'),
+            borderRadius: BorderRadius.circular(999),
+            pressScale: 0.95,
+            onTap: onCreateCard,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(999),
+                color: AppTheme.accentColor1,
+              ),
+              child: const Text(
+                'Create Card',
+                style: TextStyle(
+                  fontFamily: 'Unageo',
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF140E1A),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlainLyrics extends StatelessWidget {
+  final String text;
+  final bool desktop;
+  final LyricSelectionRange? selection;
+  final ValueChanged<int>? onLongPressLine;
+  final ValueChanged<int>? onTapLine;
+
+  const _PlainLyrics({
+    super.key,
+    required this.text,
+    required this.desktop,
+    this.selection,
+    this.onLongPressLine,
+    this.onTapLine,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = splitPlainLyricLines(text);
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 880),
         child: Scrollbar(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 36),
-            child: SelectableText(text,
-                style: Default_Theme.secondoryTextStyle.copyWith(
-                    fontSize: desktop ? 25 : 21,
-                    height: 1.75,
-                    fontWeight: FontWeight.w500,
-                    color: Colors.white.withValues(alpha: 0.85))),
+          child: ListView.builder(
+            padding: const EdgeInsets.fromLTRB(24, 36, 24, 140),
+            itemCount: lines.length,
+            itemBuilder: (context, index) {
+              final line = lines[index];
+              if (line.trim().isEmpty) {
+                return const SizedBox(height: 18);
+              }
+              final isSelected = selection?.contains(index) ?? false;
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Material(
+                  color: isSelected
+                      ? AppTheme.accentColor1.withValues(alpha: 0.16)
+                      : Colors.transparent,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: isSelected
+                        ? BorderSide(
+                            color: AppTheme.accentColor1.withValues(alpha: 0.50),
+                            width: 0.9,
+                          )
+                        : BorderSide.none,
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: onTapLine == null ? null : () => onTapLine!(index),
+                    onLongPress: onLongPressLine == null
+                        ? null
+                        : () => onLongPressLine!(index),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Text(
+                        line,
+                        style: Default_Theme.secondoryTextStyle.copyWith(
+                          fontSize: desktop ? 25 : 21,
+                          height: 1.55,
+                          fontWeight:
+                              isSelected ? FontWeight.w700 : FontWeight.w500,
+                          color: Colors.white
+                              .withValues(alpha: isSelected ? 1.0 : 0.85),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ),
@@ -635,6 +855,9 @@ class FullscreenSyncedLyrics extends StatefulWidget {
   final Duration lyricOffset;
   final bool isDesktop;
   final bool showFollowButton;
+  final LyricSelectionRange? selection;
+  final ValueChanged<int>? onLongPressLine;
+  final ValueChanged<int>? onTapLine;
 
   const FullscreenSyncedLyrics({
     super.key,
@@ -642,6 +865,9 @@ class FullscreenSyncedLyrics extends StatefulWidget {
     required this.lyricOffset,
     this.isDesktop = false,
     this.showFollowButton = true,
+    this.selection,
+    this.onLongPressLine,
+    this.onTapLine,
   });
 
   @override
@@ -763,18 +989,40 @@ class _FullscreenSyncedLyricsState extends State<FullscreenSyncedLyrics> {
                   constraints.maxHeight * 0.6),
               itemBuilder: (context, index) {
                 final active = index == _currentIndex;
+                final isSelected = widget.selection?.contains(index) ?? false;
                 if (lines[index].text.trim().isEmpty) {
                   return const SizedBox(height: 28);
                 }
                 return Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Semantics(
-                    selected: active,
+                    selected: active || isSelected,
                     child: Material(
-                      color: Colors.transparent,
+                      color: isSelected
+                          ? AppTheme.accentColor1.withValues(alpha: 0.16)
+                          : Colors.transparent,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: isSelected
+                            ? BorderSide(
+                                color: AppTheme.accentColor1
+                                    .withValues(alpha: 0.50),
+                                width: 0.9,
+                              )
+                            : BorderSide.none,
+                      ),
                       child: InkWell(
-                        onTap: () => _seek(index),
-                        borderRadius: BorderRadius.circular(10),
+                        onTap: () {
+                          if (widget.onTapLine != null) {
+                            widget.onTapLine!(index);
+                          } else {
+                            _seek(index);
+                          }
+                        },
+                        onLongPress: widget.onLongPressLine == null
+                            ? null
+                            : () => widget.onLongPressLine!(index),
+                        borderRadius: BorderRadius.circular(12),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 12, vertical: 12),
@@ -784,10 +1032,12 @@ class _FullscreenSyncedLyricsState extends State<FullscreenSyncedLyrics> {
                                 : const Duration(milliseconds: 160),
                             style: Default_Theme.secondoryTextStyle.copyWith(
                               fontSize: widget.isDesktop ? 34 : 26,
-                              fontWeight: FontWeight.w600,
+                              fontWeight: isSelected
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
                               height: 1.45,
                               color: Colors.white.withValues(
-                                  alpha: active
+                                  alpha: (active || isSelected)
                                       ? 1
                                       : index < _currentIndex
                                           ? 0.4

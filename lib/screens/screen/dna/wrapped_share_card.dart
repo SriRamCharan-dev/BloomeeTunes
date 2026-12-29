@@ -1,48 +1,20 @@
-import 'dart:io';
-import 'dart:ui' as ui;
-
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/screens/screen/dna/wrapped_liquid_theme.dart';
-import 'package:Bloomee/screens/widgets/snackbar.dart';
+import 'package:Bloomee/screens/widgets/share_png_helper.dart';
 import 'package:Bloomee/services/recommendations/listening_dna.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 /// Captures [boundaryKey] into a crisp PNG and opens the platform share sheet.
 Future<void> shareWrappedPoster({
   required GlobalKey boundaryKey,
   required ListeningDna dna,
 }) async {
-  try {
-    final boundary = boundaryKey.currentContext?.findRenderObject()
-        as RenderRepaintBoundary?;
-    if (boundary == null) {
-      SnackbarService.showMessage('Wrapped card is not ready yet');
-      return;
-    }
-    final image = await boundary.toImage(pixelRatio: 3.0);
-    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    if (byteData == null) {
-      SnackbarService.showMessage('Could not render Wrapped PNG');
-      return;
-    }
-    final dir = await getTemporaryDirectory();
-    final file = File(
-      '${dir.path}/bloomee_wrapped_${dna.range.name}_${DateTime.now().millisecondsSinceEpoch}.png',
-    );
-    await file.writeAsBytes(byteData.buffer.asUint8List());
-    await SharePlus.instance.share(
-      ShareParams(
-        files: [XFile(file.path, mimeType: 'image/png')],
-        subject: 'My Bloomee Listening DNA (${dna.range.fullLabel})',
-      ),
-    );
-  } catch (_) {
-    SnackbarService.showMessage('Could not share Wrapped card');
-  }
+  await captureAndShareBoundaryPng(
+    boundaryKey: boundaryKey,
+    filePrefix: 'bloomee_wrapped_${dna.range.name}',
+    subject: 'My Bloomee Listening DNA (${dna.range.fullLabel})',
+    errorMessage: 'Could not share Wrapped card',
+  );
 }
 
 /// 9:16 shareable poster rendered offscreen for high-DPI PNG export.
