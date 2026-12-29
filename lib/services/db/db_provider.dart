@@ -86,9 +86,9 @@ class DBProvider {
         await runMaintenance(() async {
           final days = int.tryParse(await SettingsDAO(db).getSettingStr(
                       SettingKeys.historyClearTime,
-                      defaultValue: '7') ??
-                  '7') ??
-              7;
+                      defaultValue: '30') ??
+                  '30') ??
+              30;
           if (days > 0) await HistoryDAO(db, trackDAO).purgeOldHistory(days);
           // Unlinked metadata may be the only surviving evidence of an older
           // library with broken links. Automatic maintenance must not erase it

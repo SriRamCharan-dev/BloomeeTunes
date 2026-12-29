@@ -55,11 +55,14 @@ class BackupSettings extends StatelessWidget {
                               '60',
                               '90',
                               '180',
-                              '365'
+                              '365',
+                              '0',
                             ]
                                 .map((v) => SettingDropdownItem(
                                     value: v,
-                                    label: l10n.storageDays(int.parse(v))))
+                                    label: v == '0'
+                                        ? 'Keep forever'
+                                        : l10n.storageDays(int.parse(v))))
                                 .toList(),
                             onChanged: (v) {
                               if (v != null) {

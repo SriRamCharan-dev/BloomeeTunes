@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:developer';
 
+import 'package:flutter/foundation.dart';
 import 'package:Bloomee/core/models/exported.dart';
 import 'package:Bloomee/plugins/utils/media_id.dart';
 import 'package:Bloomee/services/db/dao/history_dao.dart';
@@ -20,6 +21,7 @@ class SkipFeedbackStore {
 
   static const String _prefKey = 'rec.skipFeedback.v1';
   static const int _maxEntries = 120;
+  static final ValueNotifier<int> revision = ValueNotifier<int>(0);
   static final List<(Track, DateTime)> _memory = [];
   static bool _loaded = false;
 
@@ -67,6 +69,7 @@ class SkipFeedbackStore {
     if (_memory.length > _maxEntries) {
       _memory.removeRange(_maxEntries, _memory.length);
     }
+    revision.value++;
     try {
       final payload = jsonEncode([
         for (final (t, time) in _memory)
