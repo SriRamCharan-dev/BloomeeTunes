@@ -110,20 +110,87 @@ void scrollShelf(ScrollController controller, int direction, {double? step}) {
 
 /// A soft placeholder block used while a shelf loads, so the page keeps its
 /// shape instead of jumping when content arrives.
-class HomeSkeleton extends StatelessWidget {
+class HomeSkeleton extends StatefulWidget {
   final double width;
   final double height;
   final double radius;
-  const HomeSkeleton(
-      {super.key, required this.width, required this.height, this.radius = 15});
+  final bool shimmer;
+
+  const HomeSkeleton({
+    super.key,
+    required this.width,
+    required this.height,
+    this.radius = 15,
+    this.shimmer = true,
+  });
 
   @override
-  Widget build(BuildContext context) => Container(
-        width: width,
-        height: height,
+  State<HomeSkeleton> createState() => _HomeSkeletonState();
+}
+
+class _HomeSkeletonState extends State<HomeSkeleton>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _controller;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final animate = widget.shimmer &&
+        TickerMode.valuesOf(context).enabled &&
+        !MediaQuery.disableAnimationsOf(context);
+    if (animate && _controller == null) {
+      _controller = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 1450),
+      )..repeat();
+    } else if (!animate && _controller != null) {
+      _controller!.dispose();
+      _controller = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final base = Default_Theme.primaryColor1.withValues(alpha: 0.055);
+    final highlight = Default_Theme.primaryColor1.withValues(alpha: 0.13);
+    final radius = BorderRadius.circular(widget.radius);
+    final controller = _controller;
+
+    if (controller == null) {
+      return Container(
+        width: widget.width,
+        height: widget.height,
         decoration: BoxDecoration(
-          color: Default_Theme.primaryColor1.withValues(alpha: 0.05),
-          borderRadius: BorderRadius.circular(radius),
+          color: base,
+          borderRadius: radius,
         ),
       );
+    }
+
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) {
+        final t = controller.value * 2.4 - 1.2;
+        return Container(
+          width: widget.width,
+          height: widget.height,
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            gradient: LinearGradient(
+              begin: Alignment(t - 0.85, -0.2),
+              end: Alignment(t + 0.85, 0.2),
+              colors: [base, highlight, base],
+              stops: const [0.0, 0.5, 1.0],
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
