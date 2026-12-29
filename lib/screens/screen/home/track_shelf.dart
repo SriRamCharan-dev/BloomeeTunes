@@ -25,6 +25,7 @@ class HomeTrackShelf extends StatefulWidget {
   /// Tapping the label, e.g. to open the full history.
   final VoidCallback? onLabelTap;
   final String? eyebrow;
+  final Widget? eyebrowLeading;
   final int rows;
 
   const HomeTrackShelf({
@@ -35,6 +36,7 @@ class HomeTrackShelf extends StatefulWidget {
     required this.queueTitle,
     this.onLabelTap,
     this.eyebrow,
+    this.eyebrowLeading,
     this.rows = 3,
   });
 
@@ -66,6 +68,10 @@ class _HomeTrackShelfState extends State<HomeTrackShelf> {
           padding: const EdgeInsetsDirectional.fromSTEB(20, 0, 14, 10),
           child: Row(
             children: [
+              if (widget.eyebrowLeading != null) ...[
+                widget.eyebrowLeading!,
+                const SizedBox(width: 11),
+              ],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -74,6 +80,8 @@ class _HomeTrackShelfState extends State<HomeTrackShelf> {
                     if (widget.eyebrow != null) ...[
                       Text(
                         widget.eyebrow!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontFamily: 'Unageo',
                           fontSize: 11.5,
