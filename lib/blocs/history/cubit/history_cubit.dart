@@ -21,15 +21,24 @@ class HistoryCubit extends Cubit<HistoryState> {
   }
 
   Future<void> _watchHistory() async {
-    _watcher = (await _historyDao.watchHistory()).listen((_) {
-      _fetchHistory();
-      log('History Updated', name: 'HistoryCubit');
-    });
+    try {
+      _watcher = (await _historyDao.watchHistory()).listen((_) {
+        _fetchHistory();
+        log('History Updated', name: 'HistoryCubit');
+      });
+    } catch (e, stack) {
+      log('History watch failed: $e', name: 'HistoryCubit', stackTrace: stack);
+    }
   }
 
   Future<void> _fetchHistory() async {
-    final tracks = await _historyDao.getHistory(limit: 0);
-    emit(state.copyWith(tracks: tracks));
+    try {
+      final tracks = await _historyDao.getHistory(limit: 0);
+      emit(HistoryState(tracks: tracks));
+    } catch (e, stack) {
+      log('History fetch failed: $e', name: 'HistoryCubit', stackTrace: stack);
+      emit(const HistoryError(message: 'Could not load listening history.'));
+    }
   }
 
   @override
