@@ -139,12 +139,25 @@ class _AfterglowSettingsTabState extends State<AfterglowSettingsTab> {
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: SafeArea(
-        bottom: false,
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad),
-          children: [
+      body: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0x700B090E),
+              Color(0x9C0B090E),
+              Color(0xB80B090E),
+            ],
+            stops: [0.0, 0.45, 1.0],
+          ),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: ListView(
+            physics: const BouncingScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad),
+            children: [
             const AfterglowHeader(
               title: 'Settings',
               padding: EdgeInsets.fromLTRB(0, 14, 0, 6),
@@ -475,6 +488,7 @@ class _AfterglowSettingsTabState extends State<AfterglowSettingsTab> {
           ],
         ),
       ),
+    ),
     );
   }
 }
@@ -487,9 +501,33 @@ class _SettingsGlassCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return LiquidSurface(
-      borderRadius: BorderRadius.circular(25),
-      lensRim: false,
+    final contrast = MediaQuery.highContrastOf(context);
+    return ValueListenableBuilder<bool>(
+      valueListenable: LiquidSurface.reduceTransparency,
+      builder: (_, opaque, child) => DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(25),
+          color: contrast
+              ? Colors.black
+              : opaque
+                  ? const Color(0xFF17131E)
+                  : const Color(0xCC120E18),
+          border: Border.all(
+            color: contrast
+                ? Colors.white.withValues(alpha: 0.45)
+                : const Color(0x1CFFFFFF),
+            width: 0.9,
+          ),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x33000000),
+              blurRadius: 18,
+              offset: Offset(0, 6),
+            ),
+          ],
+        ),
+        child: child,
+      ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(10, 18, 10, 12),
         child: Column(

@@ -76,7 +76,15 @@ class AmbientPalette {
   /// dominant color (mirroring Eclipse's rose + indigo pairing).
   static Color deriveSpill(Color glow) {
     final hsl = HSLColor.fromColor(glow);
-    final shiftedHue = (hsl.hue + (hsl.hue >= 240 && hsl.hue <= 345 ? -80 : 48)) % 360;
+    final double offset;
+    if (hsl.hue < 45 || hsl.hue > 345) {
+      offset = -42;
+    } else if (hsl.hue >= 240 && hsl.hue <= 345) {
+      offset = -80;
+    } else {
+      offset = 48;
+    }
+    final shiftedHue = (hsl.hue + offset) % 360;
     return HSLColor.fromAHSL(
       1.0,
       shiftedHue < 0 ? shiftedHue + 360 : shiftedHue,

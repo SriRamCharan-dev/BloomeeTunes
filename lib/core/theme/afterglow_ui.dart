@@ -316,8 +316,8 @@ class _AfterglowPressSurfaceState extends State<AfterglowPressSurface>
                                 center: _light,
                                 radius: 1.35,
                                 colors: const [
-                                  Color(0x40FFFFFF),
-                                  Color(0x22FFB2BE),
+                                  Color(0x26FFFFFF),
+                                  Color(0x14FFB2BE),
                                   Colors.transparent,
                                 ],
                                 stops: const [0.0, 0.45, 0.82],

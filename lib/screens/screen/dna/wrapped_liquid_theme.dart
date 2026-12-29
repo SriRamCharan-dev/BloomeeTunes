@@ -374,7 +374,7 @@ class LiquidCardTransition extends StatelessWidget {
     final scale = 1.0 - (distance * 0.065);
     final tilt = (pageOffset * -0.075).clamp(-0.085, 0.085);
     final shiftX = pageOffset * 20.0;
-    final sheen = (math.sin(distance * math.pi) * 0.18).clamp(0.0, 0.18);
+    final sheen = (math.sin(distance * math.pi) * 0.09).clamp(0.0, 0.09);
 
     return Transform(
       alignment: Alignment.center,

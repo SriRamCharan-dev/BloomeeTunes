@@ -42,7 +42,7 @@ class AppTheme {
         borderRadius: BorderRadius.circular(radius),
       );
 
-  // Afterglow `.glass-pill` decoration for active pills, badges, and buttons.
+  // Clean smoked `.glass-pill` decoration for active pills, badges, and buttons.
   static BoxDecoration glassPill({
     double radius = 999,
     bool active = false,
@@ -50,29 +50,29 @@ class AppTheme {
       BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(
-          color: active ? const Color(0x48FFFFFF) : const Color(0x33FFFFFF),
-          width: 0.9,
+          color: active ? const Color(0x2CFFFFFF) : const Color(0x1EFFFFFF),
+          width: 0.85,
         ),
         gradient: LinearGradient(
           begin: const Alignment(-0.4, -1.0),
           end: const Alignment(0.4, 1.0),
           colors: active
               ? const [
-                  Color(0x3DFFFFFF),
-                  Color(0x18FFFFFF),
-                  Color(0x29FFFFFF),
+                  Color(0x1FFFFFFF),
+                  Color(0x0CFFFFFF),
+                  Color(0x14FFFFFF),
                 ]
               : const [
-                  Color(0x2EFFFFFF),
-                  Color(0x0DFFFFFF),
-                  Color(0x1CFFFFFF),
+                  Color(0x14FFFFFF),
+                  Color(0x07FFFFFF),
+                  Color(0x0CFFFFFF),
                 ],
           stops: const [0.0, 0.62, 1.0],
         ),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x29000000),
-            blurRadius: 12,
+            color: Color(0x24000000),
+            blurRadius: 10,
             offset: Offset(0, 3),
           ),
         ],

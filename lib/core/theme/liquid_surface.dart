@@ -162,23 +162,23 @@ class _LiquidSurfaceState extends State<LiquidSurface>
                           ),
                         ),
                       ),
-                    // Obsidian-violet tint + directional specular glass highlights
+                    // Clean smoked obsidian-violet tint + subtle directional glass sheen
                     DecoratedBox(
                       decoration: BoxDecoration(
                         color: contrast
                             ? Colors.black
                             : opaque
                                 ? const Color(0xFF1A1522)
-                                : const Color(0x850F0C14),
+                                : const Color(0x9E0D0A12),
                         gradient: solid
                             ? null
                             : const LinearGradient(
                                 begin: Alignment.topLeft,
                                 end: Alignment.bottomRight,
                                 colors: [
-                                  Color(0x18FFFFFF),
-                                  Color(0x05FFFFFF),
-                                  Color(0x12FFFFFF),
+                                  Color(0x0AFFFFFF),
+                                  Color(0x02FFFFFF),
+                                  Color(0x06FFFFFF),
                                 ],
                                 stops: [0.0, 0.45, 1.0],
                               ),
@@ -195,7 +195,7 @@ class _LiquidSurfaceState extends State<LiquidSurface>
                                       center: Alignment(-0.92, -1.35),
                                       radius: 1.25,
                                       colors: [
-                                        Color(0x36FFFFFF),
+                                        Color(0x0DFFFFFF),
                                         Colors.transparent,
                                       ],
                                     ),
@@ -212,7 +212,7 @@ class _LiquidSurfaceState extends State<LiquidSurface>
                                       center: Alignment(0.84, 1.65),
                                       radius: 1.0,
                                       colors: [
-                                        Color(0x1EFFFFFF),
+                                        Color(0x07FFFFFF),
                                         Colors.transparent,
                                       ],
                                     ),
@@ -220,7 +220,7 @@ class _LiquidSurfaceState extends State<LiquidSurface>
                                 ),
                               ),
                             ),
-                          // Touch-point light bloom + Afterglow glass-release flash
+                          // Subtle touch-point light response + glass release fade
                           AnimatedBuilder(
                             animation: _releaseController,
                             builder: (_, __) {
@@ -230,11 +230,11 @@ class _LiquidSurfaceState extends State<LiquidSurface>
                                       _releaseController.value < 1)) {
                                 final t = _releaseController.value;
                                 releaseOpacity = t < 0.23
-                                    ? ui.lerpDouble(0.32, 0.85, t / 0.23)!
+                                    ? ui.lerpDouble(0.14, 0.36, t / 0.23)!
                                     : ui.lerpDouble(
-                                        0.85, 0.0, (t - 0.23) / 0.77)!;
+                                        0.36, 0.0, (t - 0.23) / 0.77)!;
                               }
-                              final opacity = active ? 0.72 : releaseOpacity;
+                              final opacity = active ? 0.32 : releaseOpacity;
                               if (opacity <= 0.01) {
                                 return const SizedBox.shrink();
                               }
@@ -248,8 +248,8 @@ class _LiquidSurfaceState extends State<LiquidSurface>
                                           center: _touch,
                                           radius: 1.25,
                                           colors: const [
-                                            Color(0x55FFFFFF),
-                                            Color(0x22FFC5DF),
+                                            Color(0x28FFFFFF),
+                                            Color(0x14FFC5DF),
                                             Colors.transparent,
                                           ],
                                           stops: const [0.0, 0.48, 0.82],
@@ -316,43 +316,43 @@ class _LensRimPainter extends CustomPainter {
             Radius.circular(math.min(size.width, size.height) * 0.5),
           );
 
-    // Base glass edge border
+    // Subtle base glass edge border
     final basePaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = contrast ? 1.6 : 0.9
+      ..strokeWidth = contrast ? 1.6 : 0.8
       ..color = contrast
           ? Colors.white
           : active
-              ? const Color(0x66FFFFFF)
-              : const Color(0x2EFFFFFF);
+              ? const Color(0x3DFFFFFF)
+              : const Color(0x1CFFFFFF);
     canvas.drawRRect(rrect, basePaint);
 
     if (!chromatic) return;
 
-    // Chromatic conic gradient matching CSS `.lens-rim`
+    // Restrained chromatic conic edge rim
     final rimPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.05
+      ..strokeWidth = 0.85
       ..shader = const SweepGradient(
         startAngle: 0,
         endAngle: math.pi * 2,
         transform: GradientRotation(18 * math.pi / 180),
         colors: [
           Color(0x00FFFFFF),
-          Color(0x77DAD1FF), // lavender
+          Color(0x2EDAD1FF), // lavender
           Color(0x00FFFFFF),
-          Color(0x8FFFC8DB), // rose petal
+          Color(0x36FFC8DB), // rose petal
           Color(0x00FFFFFF),
-          Color(0x99FFFFFF), // white specular
+          Color(0x3BFFFFFF), // white specular
           Color(0x00FFFFFF),
-          Color(0x66FFFFFF),
+          Color(0x24FFFFFF),
           Color(0x00FFFFFF),
         ],
         stops: [0.0, 0.15, 0.27, 0.37, 0.53, 0.69, 0.83, 0.94, 1.0],
       ).createShader(rect);
     canvas.drawRRect(rrect, rimPaint);
 
-    // Top specular edge line (inset 0 1px 0 rgb(255 255 255 / .38))
+    // Whisper-light top edge highlight
     final inset = rrect.outerRect.height * 0.5;
     final leftX = borderRadius != null
         ? borderRadius!.topLeft.x.clamp(8.0, size.width * 0.45)
@@ -363,15 +363,15 @@ class _LensRimPainter extends CustomPainter {
             : inset.clamp(8.0, size.width * 0.45));
     if (rightX > leftX) {
       final topSheen = Paint()
-        ..strokeWidth = 1.0
+        ..strokeWidth = 0.85
         ..shader = const LinearGradient(
           colors: [
             Color(0x00FFFFFF),
-            Color(0x58FFFFFF),
+            Color(0x24FFFFFF),
             Color(0x00FFFFFF),
           ],
         ).createShader(Rect.fromLTRB(leftX, 0, rightX, 2));
-      canvas.drawLine(Offset(leftX, 1.0), Offset(rightX, 1.0), topSheen);
+      canvas.drawLine(Offset(leftX, 0.9), Offset(rightX, 0.9), topSheen);
     }
   }
 

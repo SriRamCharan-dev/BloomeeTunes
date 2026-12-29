@@ -41,6 +41,7 @@ class ListeningDnaCard extends StatelessWidget {
 
           if (state != null) {
             return _buildCard(
+              context: context,
               dna: state!.dna,
               isRefreshing: state!.isRefreshing,
               error: state!.error,
@@ -52,6 +53,7 @@ class ListeningDnaCard extends StatelessWidget {
           return FutureBuilder<ListeningDna>(
             future: future ?? loadListeningDna(),
             builder: (context, snapshot) => _buildCard(
+              context: context,
               dna: snapshot.data,
               isRefreshing: false,
               error: snapshot.hasError
@@ -67,6 +69,7 @@ class ListeningDnaCard extends StatelessWidget {
   }
 
   Widget _buildCard({
+    required BuildContext context,
     required ListeningDna? dna,
     required bool isRefreshing,
     required String? error,
@@ -74,8 +77,37 @@ class ListeningDnaCard extends StatelessWidget {
     required bool isPlaying,
   }) {
     final radius = BorderRadius.circular(26);
-    Widget card = LiquidSurface(
-      borderRadius: radius,
+    final contrast = MediaQuery.highContrastOf(context);
+    Widget card = ValueListenableBuilder<bool>(
+      valueListenable: LiquidSurface.reduceTransparency,
+      builder: (_, opaque, child) => AnimatedContainer(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 520),
+        curve: Curves.easeInOutCubic,
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          color: contrast
+              ? Colors.black
+              : opaque
+                  ? const Color(0xFF17131E)
+                  : const Color(0xD9120E18),
+          border: Border.all(
+            color: contrast
+                ? Colors.white.withValues(alpha: 0.45)
+                : palette.rimSecondary.withValues(alpha: 0.22),
+            width: 0.9,
+          ),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x3D000000),
+              blurRadius: 20,
+              offset: Offset(0, 8),
+            ),
+          ],
+        ),
+        child: child,
+      ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
         child: dna == null
