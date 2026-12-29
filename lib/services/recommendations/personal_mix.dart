@@ -116,12 +116,41 @@ final _release = RegExp(
     r'\b(new|latest|fresh|recent)[ _-]+(music|releases?|songs?|tracks?|albums?|singles?|hits?)\b|release[ _-]+radar',
     caseSensitive: false);
 
-Future<List<Track>> personalMix(
+/// Tracks plus contextual metadata for `My Mix` and reusable local vibe mixes.
+class PersonalMixResult {
+  final List<Track> tracks;
+  final DayPart dayPart;
+  final String contextLine;
+  final String title;
+  final String? badgeLabel;
+
+  const PersonalMixResult({
+    required this.tracks,
+    required this.dayPart,
+    required this.contextLine,
+    this.title = 'My Mix',
+    this.badgeLabel,
+  });
+
+  static PersonalMixResult empty([DateTime? now]) {
+    final part = DayPart.of(now ?? DateTime.now());
+    return PersonalMixResult(
+      tracks: const [],
+      dayPart: part,
+      contextLine: 'Fresh picks & favorites',
+    );
+  }
+}
+
+Future<PersonalMixResult> personalMixDetailed(
     PluginService service, String plugin, List<Section> sections,
     {Future<Taste> Function() profile = loadTaste}) async {
-  if (plugin.isEmpty || plugin == kLocalPluginId) return [];
-  final taste = await profile();
   final now = DateTime.now();
+  final part = DayPart.of(now);
+  if (plugin.isEmpty || plugin == kLocalPluginId) {
+    return PersonalMixResult.empty(now);
+  }
+  final taste = await profile();
   final day = now.millisecondsSinceEpoch ~/ 86400000;
   final seeds = taste.seeds(plugin, day);
   final pool = <Track>[];
@@ -188,5 +217,18 @@ Future<List<Track>> personalMix(
     pool.addAll(items);
   }
   final valid = pool.where((t) => pluginIdOf(t.id) == plugin);
-  return taste.rank([...valid, ...seeds], now: now, fresh: fresh, radio: radio);
+  final ranked = taste.rank([...valid, ...seeds], now: now, fresh: fresh, radio: radio);
+  return PersonalMixResult(
+    tracks: ranked,
+    dayPart: part,
+    contextLine: taste.contextSummary,
+  );
+}
+
+Future<List<Track>> personalMix(
+    PluginService service, String plugin, List<Section> sections,
+    {Future<Taste> Function() profile = loadTaste}) async {
+  final result =
+      await personalMixDetailed(service, plugin, sections, profile: profile);
+  return result.tracks;
 }

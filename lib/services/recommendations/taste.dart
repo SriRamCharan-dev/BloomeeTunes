@@ -149,6 +149,36 @@ class Taste {
   /// Current contextual day-part label (e.g. "Late Night", "Morning Mix").
   DayPart get dayPart => _currentPart;
 
+  /// Total number of recorded play observations absorbed into this taste model.
+  int get totalPlays => _plays.values.fold<int>(0, (sum, n) => sum + n);
+
+  /// Short human-readable reason line strictly grounded in local signals.
+  String get contextSummary {
+    if (totalPlays < 3) {
+      return 'Fresh picks & favorites';
+    }
+    final partIdx = _currentPart.index;
+    double partWeight = 0;
+    double allWeight = 0;
+    for (final buckets in _artistTimeWeights.values) {
+      for (var i = 0; i < buckets.length; i++) {
+        allWeight += buckets[i];
+        if (i == partIdx) partWeight += buckets[i];
+      }
+    }
+    if (allWeight > 0 && partWeight / allWeight >= 0.22) {
+      return 'Based on your ${_currentPart.label} plays';
+    }
+    final weekendTotal =
+        _artistWeekendWeights.values.fold<double>(0, (s, v) => s + v);
+    final weekdayTotal =
+        _artistWeekdayWeights.values.fold<double>(0, (s, v) => s + v);
+    if (_isWeekend && weekendTotal > 0.5 && weekendTotal >= weekdayTotal * 0.4) {
+      return 'Tuned to your weekend rotation';
+    }
+    return 'Picked from your listening history & likes';
+  }
+
   double affinity(List<ArtistSummary> artists) => artists.fold<double>(
         0,
         (best, a) => math.max(
@@ -213,9 +243,16 @@ class Taste {
 
   /// Picks context-aware seed tracks (prefers tracks matching the current time
   /// of day, plus a diverse secondary artist rotating daily).
-  List<Track> seeds(String plugin, int day, {int count = 2}) {
-    final pool =
-        _seeds.values.where((t) => pluginIdOf(t.id) == plugin).toList();
+  List<Track> seeds(
+    String plugin,
+    int day, {
+    int count = 2,
+    Set<String> excludeIds = const {},
+  }) {
+    final pool = _seeds.values
+        .where(
+            (t) => pluginIdOf(t.id) == plugin && !excludeIds.contains(t.id))
+        .toList();
     if (pool.isEmpty) return [];
     final weights = {for (final t in pool) t.id: _score(t, seed: true)};
     pool.sort((a, b) => weights[b.id]!.compareTo(weights[a.id]!));
