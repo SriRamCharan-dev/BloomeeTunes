@@ -1,15 +1,14 @@
-import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'dart:developer';
-import 'package:Bloomee/services/recommendations/personal_mix.dart';
-import 'package:Bloomee/services/recommendations/taste.dart';
 
 import 'package:Bloomee/blocs/explore/cubit/explore_cubits.dart';
-import 'package:Bloomee/blocs/internet_connectivity/cubit/connectivity_cubit.dart';
 import 'package:Bloomee/blocs/lastdotfm/lastdotfm_cubit.dart';
+import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/blocs/notification/notification_cubit.dart';
 import 'package:Bloomee/blocs/settings_cubit/cubit/settings_cubit.dart';
 import 'package:Bloomee/core/di/service_locator.dart';
 import 'package:Bloomee/core/models/exported.dart';
+import 'package:Bloomee/core/models/media_playlist_model.dart';
+import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
 import 'package:Bloomee/l10n/app_localizations.dart';
 import 'package:Bloomee/plugins/blocs/content/content_bloc.dart';
@@ -19,22 +18,33 @@ import 'package:Bloomee/plugins/blocs/plugin/plugin_bloc.dart';
 import 'package:Bloomee/plugins/blocs/plugin/plugin_state.dart';
 import 'package:Bloomee/screens/screen/home/chart_carousel.dart';
 import 'package:Bloomee/screens/screen/home/home_layout.dart';
-import 'package:Bloomee/screens/screen/home/media_shelf.dart';
+import 'package:Bloomee/screens/screen/home/jump_back_in_grid.dart';
+import 'package:Bloomee/screens/screen/home/my_mix_hero.dart';
+import 'package:Bloomee/screens/screen/home/my_mix_view.dart';
 import 'package:Bloomee/screens/screen/home/track_shelf.dart';
+import 'package:Bloomee/screens/screen/home/vibe_shelves_section.dart';
 import 'package:Bloomee/screens/screen/home_views/notification_view.dart';
 import 'package:Bloomee/screens/screen/home_views/recents_view.dart';
 import 'package:Bloomee/screens/widgets/feed_card.dart';
-import 'package:Bloomee/screens/widgets/sign_board_widget.dart';
+import 'package:Bloomee/services/recommendations/local_vibe_shelves.dart';
+import 'package:Bloomee/services/recommendations/personal_mix.dart';
+import 'package:Bloomee/services/recommendations/radio_shelves.dart';
 import 'package:badges/badges.dart' as badges;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 import 'package:icons_plus/icons_plus.dart';
 
-/// Home: news card, chart carousel, recently played, Last.fm picks, then
-/// the home sections of the chosen content plugin.
-///
-/// Everything is a sliver, so only what is on screen is built and only the
-/// artwork on screen is loaded.
+/// Minimum number of recorded plays before Listen Now switches from its
+/// cold-start starter layout (welcome card + temporary charts teaser) to the
+/// purely personal layout.
+const int kListenNowColdStartThreshold = 5;
+
+/// Listen Now (Home): personal hub featuring the `My Mix` liquid-glass hero,
+/// `Jump Back In` quick-play grid, local-only `Your Vibes` clusters,
+/// `Recently`, `"Because you listened to…"` radio shelves, optional
+/// `Last.fm Picks`, and announcements (`HomeFeedCard`).
+/// Generic discovery (charts & plugin catalog sections) lives on Explore (`/Discover`).
 class ExploreScreen extends StatefulWidget {
   const ExploreScreen({super.key});
   @override
@@ -45,15 +55,27 @@ class _ExploreScreenState extends State<ExploreScreen> {
   late final ContentBloc _home =
       ContentBloc(pluginService: ServiceLocator.pluginService);
 
-  /// Last.fm picks, fetched once and kept until the setting changes.
+  PersonalMixResult? _mixResult;
+  bool _mixLoading = true;
+  int _mixGeneration = 0;
+
+  List<LocalVibeShelf> _vibeShelves = const [];
+  bool _vibesLoading = true;
+
+  List<RadioShelf> _radioShelves = const [];
+  int _radioGeneration = 0;
+
   Future<List<Track>>? _lastFm;
-  Future<List<Track>>? _mix;
 
   @override
   void initState() {
     super.initState();
     _loadHomeSections();
+    _loadVibeShelves();
     _loadLastFm();
+    if (context.read<PluginBloc>().state.loadedContentResolvers.isEmpty) {
+      _mixLoading = false;
+    }
   }
 
   @override
@@ -62,16 +84,24 @@ class _ExploreScreenState extends State<ExploreScreen> {
     super.dispose();
   }
 
-  /// Loads home sections once settings and the preferred plugin are ready.
+  /// Loads plugin home sections quietly in the background solely as seed pool
+  /// input for `personalMixDetailed`.
   void _loadHomeSections() {
     final settings = context.read<SettingsCubit>().state;
     if (!settings.settingsReady) return;
     final plugins = context.read<PluginBloc>().state;
     final resolvers = plugins.loadedContentResolvers;
-    if (resolvers.isEmpty) return;
+    if (resolvers.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _mixResult = null;
+          _mixLoading = false;
+          _radioShelves = const [];
+        });
+      }
+      return;
+    }
 
-    // Wait for an installed preferred plugin to finish loading, rather than
-    // flashing another plugin's home page first.
     final preferred = settings.homePluginId;
     if (preferred.isNotEmpty &&
         !resolvers.any((p) => p.manifest.id == preferred) &&
@@ -93,6 +123,40 @@ class _ExploreScreenState extends State<ExploreScreen> {
             resolvers.any((p) => p.manifest.id == preferred)
         ? preferred
         : resolvers.first.manifest.id;
+  }
+
+  Future<void> _loadVibeShelves() async {
+    try {
+      final shelves = await loadLocalVibeShelves();
+      if (!mounted) return;
+      setState(() {
+        _vibeShelves = shelves;
+        _vibesLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _vibesLoading = false);
+    }
+  }
+
+  Future<void> _loadRadioShelves(
+    String pluginId, {
+    bool forceRefresh = false,
+  }) async {
+    final gen = ++_radioGeneration;
+    final recent = context.read<RecentlyCubit>().state.tracks;
+    final excludeIds = <String>{
+      for (final t in _mixResult?.tracks ?? const <Track>[]) t.id,
+      for (final t in recent) t.id,
+    };
+    final shelves = await RadioShelvesService.load(
+      pluginService: ServiceLocator.pluginService,
+      pluginId: pluginId,
+      excludeIds: excludeIds,
+      forceRefresh: forceRefresh,
+    );
+    if (!mounted || gen != _radioGeneration) return;
+    setState(() => _radioShelves = shelves);
   }
 
   void _loadLastFm({bool force = false}) {
@@ -119,14 +183,90 @@ class _ExploreScreenState extends State<ExploreScreen> {
     setState(() => _lastFm = future);
   }
 
+  Future<PersonalMixResult> _buildMix(
+    String pluginId,
+    List<Section> sections, {
+    bool forceRadioRefresh = false,
+  }) async {
+    final gen = ++_mixGeneration;
+    if (mounted) setState(() => _mixLoading = true);
+    final result = await personalMixDetailed(
+      ServiceLocator.pluginService,
+      pluginId,
+      sections,
+    );
+    if (mounted && gen == _mixGeneration) {
+      setState(() {
+        _mixResult = result;
+        _mixLoading = false;
+      });
+      _loadRadioShelves(pluginId, forceRefresh: forceRadioRefresh);
+    }
+    return result;
+  }
+
   Future<void> _refresh() async {
     final resolvers = context.read<PluginBloc>().state.loadedContentResolvers;
     if (resolvers.isNotEmpty) {
+      final pid = _homePluginId(resolvers);
       _home.add(GetHomeSections(
-          pluginId: _homePluginId(resolvers), bypassCache: true));
+        pluginId: pid,
+        bypassCache: true,
+      ));
+      _loadRadioShelves(pid, forceRefresh: true);
     }
     _loadLastFm(force: true);
-    await context.read<NotificationCubit>().refresh(force: true);
+    await Future.wait([
+      _loadVibeShelves(),
+      context.read<NotificationCubit>().refresh(force: true),
+    ]);
+  }
+
+  void _playMix({bool shuffle = false}) {
+    final mix = _mixResult;
+    if (mix == null || mix.tracks.isEmpty) return;
+    context.read<BloomeePlayerCubit>().bloomeePlayer.loadPlaylist(
+          Playlist(tracks: mix.tracks, title: 'My Mix'),
+          idx: 0,
+          doPlay: true,
+          shuffling: shuffle,
+        );
+  }
+
+  void _openMixView() {
+    final mix = _mixResult;
+    if (mix == null) return;
+    final pluginId = _home.state.activePluginId ?? '';
+    final sections = _home.state.homeSections ?? const <Section>[];
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MyMixView(
+          initialMix: mix,
+          onRefreshMix: pluginId.isEmpty
+              ? null
+              : () => _buildMix(pluginId, sections),
+        ),
+      ),
+    );
+  }
+
+  void _openVibeShelf(LocalVibeShelf shelf) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MyMixView(initialMix: shelf.toMixResult()),
+      ),
+    );
+  }
+
+  void _quickPlayVibeShelf(LocalVibeShelf shelf) {
+    if (shelf.tracks.isEmpty) return;
+    context.read<BloomeePlayerCubit>().bloomeePlayer.loadPlaylist(
+          Playlist(tracks: shelf.tracks, title: shelf.title),
+          idx: 0,
+          doPlay: true,
+        );
   }
 
   @override
@@ -140,13 +280,17 @@ class _ExploreScreenState extends State<ExploreScreen> {
               a.activePluginId != b.activePluginId,
           listener: (context, state) {
             if (state.homeSectionsStatus == DetailStatus.initial) {
-              setState(() => _mix = null);
+              setState(() {
+                _mixResult = null;
+                _mixLoading = true;
+              });
             } else if (state.homeSectionsStatus == DetailStatus.loaded ||
                 state.homeSectionsStatus == DetailStatus.error) {
               final plugin = state.activePluginId;
-              if (plugin != null) {
-                setState(() => _mix = personalMix(ServiceLocator.pluginService,
-                    plugin, state.homeSections ?? const []));
+              if (plugin != null && plugin.isNotEmpty) {
+                _buildMix(plugin, state.homeSections ?? const []);
+              } else {
+                setState(() => _mixLoading = false);
               }
             }
           },
@@ -172,6 +316,11 @@ class _ExploreScreenState extends State<ExploreScreen> {
           listener: (context, plugins) {
             if (plugins.loadedContentResolvers.isEmpty) {
               _home.add(const ClearHomeSections());
+              setState(() {
+                _mixResult = null;
+                _mixLoading = false;
+                _radioShelves = const [];
+              });
               return;
             }
             final active = _home.state.activePluginId;
@@ -182,71 +331,268 @@ class _ExploreScreenState extends State<ExploreScreen> {
             _loadLastFm();
           },
         ),
+        BlocListener<RecentlyCubit, RecentlyCubitState>(
+          listenWhen: (a, b) => a.tracks.length != b.tracks.length,
+          listener: (_, __) => _loadVibeShelves(),
+        ),
       ],
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: SafeArea(
-              bottom: false,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final m = HomeMetrics(
-                    width: constraints.maxWidth,
-                    screenHeight: MediaQuery.sizeOf(context).height,
-                  );
+          bottom: false,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final m = HomeMetrics(
+                width: constraints.maxWidth,
+                screenHeight: MediaQuery.sizeOf(context).height,
+              );
+              final jumpCount = constraints.maxWidth >= 640 ? 8 : 6;
+              return BlocBuilder<RecentlyCubit, RecentlyCubitState>(
+                builder: (context, recentState) {
+                  final isHistoryInitial = recentState is RecentlyCubitInitial;
+                  final isColdStart = !isHistoryInitial &&
+                      recentState.tracks.length < kListenNowColdStartThreshold;
+
                   return RefreshIndicator(
                     color: Default_Theme.accentColor1,
                     backgroundColor: const Color(0xFF191422),
                     onRefresh: _refresh,
                     child: CustomScrollView(
                       physics: const AlwaysScrollableScrollPhysics(
-                          parent: ClampingScrollPhysics()),
+                        parent: ClampingScrollPhysics(),
+                      ),
                       slivers: [
                         const CustomDiscoverBar(),
-                        SliverToBoxAdapter(child: ChartCarousel(metrics: m)),
-                        SliverToBoxAdapter(
-                            child: FutureBuilder<List<Track>>(
-                                future: _mix,
-                                builder: (context, snapshot) {
-                                  final tracks = snapshot.data;
-                                  if (_mix == null ||
-                                      tracks == null ||
-                                      tracks.isEmpty) {
-                                    return const SizedBox.shrink();
-                                  }
-                                  return Padding(
-                                      padding: _trackShelfSpacing,
-                                      child: HomeTrackShelf(
-                                          label: 'My Mix',
-                                          eyebrow: DayPart.of(DateTime.now())
-                                              .label
-                                              .toUpperCase(),
-                                          queueTitle: 'My Mix',
-                                          tracks: tracks,
-                                          metrics: m));
-                                })),
-                        SliverToBoxAdapter(child: _RecentlyShelf(metrics: m)),
-                        SliverToBoxAdapter(
-                          child: _LastFmShelf(future: _lastFm, metrics: m),
-                        ),
-                        _HomeSections(bloc: _home, metrics: m),
+                        if (isHistoryInitial) ...[
+                          const SliverToBoxAdapter(child: MyMixHeroSkeleton()),
+                          const SliverToBoxAdapter(child: SizedBox(height: 22)),
+                          SliverToBoxAdapter(
+                            child: JumpBackInSkeleton(tileCount: jumpCount),
+                          ),
+                        ] else if (isColdStart) ...[
+                          SliverToBoxAdapter(
+                            child: ListenNowColdStartCard(
+                              onExploreTap: () => context.go('/Discover'),
+                            ),
+                          ),
+                          if (_mixResult != null &&
+                              _mixResult!.tracks.isNotEmpty) ...[
+                            const SliverToBoxAdapter(
+                              child: SizedBox(height: 20),
+                            ),
+                            SliverToBoxAdapter(
+                              child: MyMixHero(
+                                mix: _mixResult!,
+                                onPlay: () => _playMix(),
+                                onShuffle: () => _playMix(shuffle: true),
+                                onOpen: _openMixView,
+                              ),
+                            ),
+                          ],
+                          if (_vibeShelves.isNotEmpty) ...[
+                            const SliverToBoxAdapter(
+                              child: SizedBox(height: 22),
+                            ),
+                            SliverToBoxAdapter(
+                              child: VibeShelvesSection(
+                                shelves: _vibeShelves,
+                                onOpen: _openVibeShelf,
+                                onQuickPlay: _quickPlayVibeShelf,
+                              ),
+                            ),
+                          ],
+                          SliverToBoxAdapter(
+                            child: _RecentlyShelf(metrics: m),
+                          ),
+                          const SliverToBoxAdapter(
+                            child: Padding(
+                              padding: EdgeInsets.fromLTRB(20, 24, 20, 0),
+                              child: Text(
+                                'Trending Charts',
+                                style: HomeSectionTitle.style,
+                              ),
+                            ),
+                          ),
+                          SliverToBoxAdapter(
+                            child: ChartCarousel(
+                              metrics: m,
+                              topPadding: 10,
+                            ),
+                          ),
+                        ] else ...[
+                          SliverToBoxAdapter(
+                            child: _mixLoading
+                                ? const MyMixHeroSkeleton()
+                                : (_mixResult != null &&
+                                        _mixResult!.tracks.isNotEmpty)
+                                    ? MyMixHero(
+                                        mix: _mixResult!,
+                                        onPlay: () => _playMix(),
+                                        onShuffle: () =>
+                                            _playMix(shuffle: true),
+                                        onOpen: _openMixView,
+                                      )
+                                    : const SizedBox.shrink(),
+                          ),
+                          const SliverToBoxAdapter(child: SizedBox(height: 22)),
+                          SliverToBoxAdapter(
+                            child: JumpBackInGrid(maxItems: jumpCount),
+                          ),
+                          if (_vibesLoading) ...[
+                            const SliverToBoxAdapter(
+                              child: SizedBox(height: 22),
+                            ),
+                            const SliverToBoxAdapter(
+                              child: VibeShelvesSkeleton(),
+                            ),
+                          ] else if (_vibeShelves.isNotEmpty) ...[
+                            const SliverToBoxAdapter(
+                              child: SizedBox(height: 22),
+                            ),
+                            SliverToBoxAdapter(
+                              child: VibeShelvesSection(
+                                shelves: _vibeShelves,
+                                onOpen: _openVibeShelf,
+                                onQuickPlay: _quickPlayVibeShelf,
+                              ),
+                            ),
+                          ],
+                          SliverToBoxAdapter(
+                            child: _RecentlyShelf(metrics: m),
+                          ),
+                          for (final shelf in _radioShelves)
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding: _trackShelfSpacing,
+                                child: HomeTrackShelf(
+                                  key: ValueKey(shelf.id),
+                                  eyebrow: shelf.eyebrow,
+                                  eyebrowLeading: ClipOval(
+                                    child: AfterglowArtworkBox(
+                                      imageUrl: shelf.seed.thumbnail.url,
+                                      fallbackUrl: shelf.seed.thumbnail.urlLow,
+                                      width: 36,
+                                      height: 36,
+                                      radius: 999,
+                                    ),
+                                  ),
+                                  label: shelf.title,
+                                  queueTitle: 'Radio: ${shelf.title}',
+                                  tracks: shelf.tracks,
+                                  metrics: m,
+                                ),
+                              ),
+                            ),
+                          SliverToBoxAdapter(
+                            child: _LastFmShelf(future: _lastFm, metrics: m),
+                          ),
+                        ],
                         const SliverToBoxAdapter(child: HomeFeedCard()),
                         SliverPadding(
-                            padding: EdgeInsets.only(
-                                bottom: MediaQuery.paddingOf(context).bottom + 185)),
+                          padding: EdgeInsets.only(
+                            bottom: MediaQuery.paddingOf(context).bottom + 185,
+                          ),
+                        ),
                       ],
                     ),
                   );
                 },
-              ),
-            ),
+              );
+            },
+          ),
+        ),
       ),
     );
   }
 }
 
-// Spacing of the original design.
-const _trackShelfSpacing = EdgeInsets.only(top: 20);
-const _sectionSpacing = EdgeInsets.only(top: 20);
+/// Friendly starter card shown on Listen Now until a listener logs enough
+/// plays for the full personal layout.
+class ListenNowColdStartCard extends StatelessWidget {
+  final VoidCallback onExploreTap;
+
+  const ListenNowColdStartCard({super.key, required this.onExploreTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.all(20),
+      decoration: AppTheme.panel(22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'PERSONALIZING',
+            style: TextStyle(
+              fontFamily: 'Unageo',
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.5,
+              color: AppTheme.accentColor1,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Listen Now adapts as you play',
+            style: TextStyle(
+              fontFamily: 'Unageo',
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.5,
+              color: AppTheme.primaryColor1,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Play a few songs or start with trending charts to unlock your personal My Mix and Jump Back In shortcuts.',
+            style: TextStyle(
+              fontFamily: 'Gilroy',
+              fontSize: 13.5,
+              height: 1.35,
+              color: Colors.white.withValues(alpha: 0.72),
+            ),
+          ),
+          const SizedBox(height: 16),
+          AfterglowPressSurface(
+            borderRadius: BorderRadius.circular(999),
+            pressScale: 0.95,
+            onTap: onExploreTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppTheme.primaryColor1,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Explore music',
+                    style: TextStyle(
+                      fontFamily: 'Unageo',
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF140E1A),
+                    ),
+                  ),
+                  SizedBox(width: 6),
+                  Icon(
+                    Icons.arrow_forward_rounded,
+                    size: 16,
+                    color: Color(0xFF140E1A),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+const _trackShelfSpacing = EdgeInsets.only(top: 22);
 
 class _RecentlyShelf extends StatelessWidget {
   final HomeMetrics metrics;
@@ -300,123 +646,6 @@ class _LastFmShelf extends StatelessWidget {
         );
       },
     );
-  }
-}
-
-/// The content plugin's home sections, built lazily as they scroll in.
-class _HomeSections extends StatelessWidget {
-  final ContentBloc bloc;
-  final HomeMetrics metrics;
-  const _HomeSections({required this.bloc, required this.metrics});
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return BlocBuilder<ContentBloc, ContentState>(
-      bloc: bloc,
-      builder: (context, state) {
-        final plugins = context.read<PluginBloc>().state;
-        final sections = state.homeSections ?? const <Section>[];
-
-        if (sections.isNotEmpty) {
-          final pluginId = state.activePluginId ?? '';
-          return SliverList.builder(
-            itemCount: sections.length,
-            itemBuilder: (context, i) => Padding(
-              padding: _sectionSpacing,
-              child: _shelf(sections[i], pluginId, state),
-            ),
-          );
-        }
-
-        if (plugins.loadedContentResolvers.isEmpty) {
-          return _message(l10n.emptyNoContentPlugin, MingCute.plugin_2_line);
-        }
-        final active = state.activePluginId;
-        if (active != null && !plugins.loadedPluginIds.contains(active)) {
-          return _message(l10n.emptyRefreshingSource, MingCute.warning_line);
-        }
-        if (state.homeSectionsStatus == DetailStatus.error) {
-          return _message(
-              state.error ?? l10n.exploreFailedToLoad, MingCute.sweats_line);
-        }
-        if (state.homeSectionsStatus == DetailStatus.loading) {
-          return BlocBuilder<ConnectivityCubit, ConnectivityState>(
-            builder: (context, connection) =>
-                connection == ConnectivityState.disconnected
-                    ? _message(l10n.emptyNoInternet, MingCute.wifi_off_line)
-                    : SliverToBoxAdapter(
-                        child: _SectionsSkeleton(metrics: metrics)),
-          );
-        }
-        return const SliverToBoxAdapter(child: SizedBox.shrink());
-      },
-    );
-  }
-
-  Widget _shelf(Section section, String pluginId, ContentState state) {
-    final moreLink = section.moreLink;
-    return HomeMediaShelf(
-      key: ValueKey(section.id),
-      section: section,
-      pluginId: pluginId,
-      canLoadMore: moreLink != null,
-      isLoadingMore: state.isHomeSectionLoading(section.id),
-      onLoadMore: moreLink == null
-          ? null
-          : () => bloc.add(LoadMoreHomeSectionItems(
-                pluginId: pluginId,
-                sectionId: section.id,
-                moreLink: moreLink,
-              )),
-    );
-  }
-
-  Widget _message(String text, IconData icon) => SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 24),
-          child: SignBoardWidget(message: text, icon: icon),
-        ),
-      );
-}
-
-class _SectionsSkeleton extends StatelessWidget {
-  final HomeMetrics metrics;
-  const _SectionsSkeleton({required this.metrics});
-
-  @override
-  Widget build(BuildContext context) {
-    Widget shelf() => Padding(
-          padding: _sectionSpacing,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Padding(
-                padding: EdgeInsets.only(left: 20, top: 8, bottom: 6),
-                child: HomeSkeleton(width: 150, height: 18, radius: 6),
-              ),
-              SizedBox(
-                height: HomeMediaShelf.rowHeight,
-                child: ListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemExtent: HomeMetrics.cardSize + 16,
-                  itemCount: 8,
-                  itemBuilder: (_, __) => const Padding(
-                    padding: EdgeInsets.all(8),
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: HomeSkeleton(
-                          width: HomeMetrics.cardSize,
-                          height: HomeMetrics.cardSize),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-    return Column(children: [shelf(), shelf()]);
   }
 }
 
