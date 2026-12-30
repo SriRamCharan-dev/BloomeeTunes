@@ -1,4 +1,5 @@
 import 'package:Bloomee/core/models/exported.dart';
+import 'package:flutter/foundation.dart';
 
 enum AudioStreamQualityPreference {
   low,
@@ -6,6 +7,70 @@ enum AudioStreamQualityPreference {
   high,
   lossless,
   hiRes,
+}
+
+enum NetworkRouteType {
+  wifi,
+  mobile,
+  other,
+}
+
+/// Adaptive libmpv demuxer/cache profile tuned per stream class & network type.
+@immutable
+class StreamBufferProfile {
+  final int maxBytes;
+  final int maxBackBytes;
+  final int cacheSecs;
+  final int readaheadSecs;
+
+  const StreamBufferProfile({
+    required this.maxBytes,
+    required this.maxBackBytes,
+    required this.cacheSecs,
+    required this.readaheadSecs,
+  });
+
+  static const lossy = StreamBufferProfile(
+    maxBytes: 4 * 1024 * 1024,
+    maxBackBytes: 1024 * 1024,
+    cacheSecs: 20,
+    readaheadSecs: 20,
+  );
+
+  static const losslessMobile = StreamBufferProfile(
+    maxBytes: 12 * 1024 * 1024,
+    maxBackBytes: 2 * 1024 * 1024,
+    cacheSecs: 30,
+    readaheadSecs: 30,
+  );
+
+  static const losslessWifi = StreamBufferProfile(
+    maxBytes: 24 * 1024 * 1024,
+    maxBackBytes: 4 * 1024 * 1024,
+    cacheSecs: 45,
+    readaheadSecs: 45,
+  );
+
+  static StreamBufferProfile forStream({
+    required bool isLosslessOrHiRes,
+    required bool isWifi,
+  }) {
+    if (!isLosslessOrHiRes) return lossy;
+    return isWifi ? losslessWifi : losslessMobile;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StreamBufferProfile &&
+          other.maxBytes == maxBytes &&
+          other.maxBackBytes == maxBackBytes &&
+          other.cacheSecs == cacheSecs &&
+          other.readaheadSecs == readaheadSecs;
+
+  @override
+  int get hashCode =>
+      Object.hash(maxBytes, maxBackBytes, cacheSecs, readaheadSecs);
 }
 
 extension AudioStreamQualityPreferenceX on AudioStreamQualityPreference {
@@ -73,6 +138,33 @@ String normalizeStoredStreamQualityLabel(
   }
 }
 
+/// Resolves the active streaming preference from separate Wi-Fi / Mobile
+/// settings while staying backward-compatible with legacy [legacyQuality].
+AudioStreamQualityPreference resolveNetworkStreamQuality({
+  required String? wifiQuality,
+  required String? mobileQuality,
+  required String? legacyQuality,
+  required NetworkRouteType route,
+}) {
+  final legacyNorm = normalizeStoredStreamQualityLabel(
+    legacyQuality,
+    fallback: AudioStreamQualityPreference.high.label,
+  );
+  final selectedLabel = switch (route) {
+    NetworkRouteType.wifi =>
+      wifiQuality != null && wifiQuality.trim().isNotEmpty
+          ? normalizeStoredStreamQualityLabel(wifiQuality, fallback: legacyNorm)
+          : legacyNorm,
+    NetworkRouteType.mobile =>
+      mobileQuality != null && mobileQuality.trim().isNotEmpty
+          ? normalizeStoredStreamQualityLabel(mobileQuality,
+              fallback: legacyNorm)
+          : legacyNorm,
+    NetworkRouteType.other => legacyNorm,
+  };
+  return AudioStreamQualityPreferenceX.fromStored(selectedLabel);
+}
+
 Map<String, String>? streamHeadersToMap(List<(String, String)>? headers) {
   if (headers == null || headers.isEmpty) {
     return null;
@@ -105,11 +197,13 @@ class StreamQualitySelector {
       Quality.low,
       Quality.lossless,
     ],
+    // High prefers lossy High before Lossless so users on High do not silently
+    // pull 1,000-3,000+ kbps FLAC streams over mobile data.
     AudioStreamQualityPreference.high: [
-      Quality.lossless,
       Quality.high,
       Quality.medium,
       Quality.low,
+      Quality.lossless,
     ],
     AudioStreamQualityPreference.lossless: [
       Quality.lossless,
@@ -138,6 +232,53 @@ class StreamQualitySelector {
     return (field('bits'), field('rate'));
   }
 
+  /// Parses explicit bitrate metadata from [StreamSource.format] (e.g.
+  /// `opus;bitrate=256000`, `aac;kbps=256`, `opus;bps=160000`).
+  /// Never guesses from URLs or filenames.
+  static int parseFormatBitrateBps(StreamSource source) {
+    int? field(String name) {
+      final match = RegExp('(?:^|;)\\s*$name\\s*=\\s*([0-9]+)\\s*(?:;|\$)',
+              caseSensitive: false)
+          .firstMatch(source.format);
+      return int.tryParse(match?.group(1) ?? '');
+    }
+
+    final bps = field('bps');
+    if (bps != null && bps > 0) return bps;
+    final bitrate = field('bitrate');
+    if (bitrate != null && bitrate > 0) {
+      // Values <= 20000 are conventionally kbps (e.g. bitrate=320); larger are bps.
+      return bitrate <= 20000 ? bitrate * 1000 : bitrate;
+    }
+    final kbps = field('kbps');
+    if (kbps != null && kbps > 0) return kbps * 1000;
+    return 0;
+  }
+
+  /// Perceptual efficiency rank for lossy tie-breaking within the same
+  /// [Quality] tier: Opus > Vorbis > AAC/M4A > E-AC-3/AC-3 > MP3 > unknown.
+  static int lossyCodecRank(StreamSource source) {
+    final head = source.format.trim().split(';').first.trim().toLowerCase();
+    if (head.contains('opus')) return 50;
+    if (head.contains('vorbis') || head == 'ogg' || head == 'audio/ogg') {
+      return 40;
+    }
+    if (head.contains('mp4a') ||
+        head.contains('aac') ||
+        head.contains('m4a') ||
+        head.contains('audio/mp4')) {
+      return 30;
+    }
+    if (head.contains('ec-3') ||
+        head.contains('eac3') ||
+        head.contains('e-ac-3') ||
+        head.contains('ac-3')) {
+      return 20;
+    }
+    if (head.contains('mp3') || head.contains('mpeg')) return 10;
+    return 0;
+  }
+
   static bool isAtmos(StreamSource source) => RegExp(
           r'^(?:audio/)?(?:e-?ac-?3|ec-3|truehd)\s*;(?:[^;]*;)*\s*atmos\s*=\s*(?:1|true)\s*(?:;|$)',
           caseSensitive: false)
@@ -147,6 +288,40 @@ class StreamQualitySelector {
       RegExp(r'(?:^|;)\s*channels\s*=\s*(?:6|5\.1)\s*(?:;|$)',
               caseSensitive: false)
           .hasMatch(source.format);
+
+  static StreamSource _pickBestLossy(List<StreamSource> matches) {
+    var best = matches.first;
+    var bestCodec = lossyCodecRank(best);
+    var bestRate = parseResolution(best).$2;
+    var bestIs48kOpus = bestCodec == 50 && bestRate == 48000 ? 1 : 0;
+    var bestBitrate = parseFormatBitrateBps(best);
+
+    for (var i = 1; i < matches.length; i++) {
+      final candidate = matches[i];
+      final codec = lossyCodecRank(candidate);
+      final rate = parseResolution(candidate).$2;
+      final is48kOpus = codec == 50 && rate == 48000 ? 1 : 0;
+      final bitrate = parseFormatBitrateBps(candidate);
+
+      final better = codec > bestCodec ||
+          (codec == bestCodec && is48kOpus > bestIs48kOpus) ||
+          (codec == bestCodec &&
+              is48kOpus == bestIs48kOpus &&
+              bitrate > bestBitrate) ||
+          (codec == bestCodec &&
+              is48kOpus == bestIs48kOpus &&
+              bitrate == bestBitrate &&
+              rate > bestRate);
+      if (better) {
+        best = candidate;
+        bestCodec = codec;
+        bestRate = rate;
+        bestIs48kOpus = is48kOpus;
+        bestBitrate = bitrate;
+      }
+    }
+    return best;
+  }
 
   static StreamSource? selectPlaybackStream(
     List<StreamSource> streams, {
@@ -232,9 +407,10 @@ class StreamQualitySelector {
     final order = _fallbackOrder[preference] ??
         _fallbackOrder[AudioStreamQualityPreference.high]!;
     for (final quality in order) {
-      for (final source in candidates) {
-        if (source.quality == quality) return source;
-      }
+      final matches = candidates.where((s) => s.quality == quality).toList();
+      if (matches.isEmpty) continue;
+      if (quality == Quality.lossless) return matches.first;
+      return _pickBestLossy(matches);
     }
     return candidates.first;
   }

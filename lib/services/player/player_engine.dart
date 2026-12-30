@@ -5,6 +5,7 @@ import 'android_spatial.dart';
 import 'eq_dynamics.dart';
 import 'source_audio_info.dart';
 import 'spatial_audio.dart';
+import 'stream_quality_selector.dart';
 import 'playback_watchdog.dart';
 
 import 'package:media_kit/media_kit.dart';
@@ -337,6 +338,32 @@ class PlayerEngine {
     ]);
   }
 
+  final Map<Player, StreamBufferProfile> _bufferProfiles = {};
+
+  Future<void> _applyBufferProfile(
+    Player player,
+    StreamBufferProfile profile,
+  ) async {
+    final native = player.platform;
+    if (native is! NativePlayer) return;
+    if (_bufferProfiles[player] == profile) return;
+    try {
+      await native.setProperty('cache-secs', '${profile.cacheSecs}');
+      await native.setProperty(
+        'demuxer-readahead-secs',
+        '${profile.readaheadSecs}',
+      );
+      await native.setProperty('demuxer-max-bytes', '${profile.maxBytes}');
+      await native.setProperty(
+        'demuxer-max-back-bytes',
+        '${profile.maxBackBytes}',
+      );
+      _bufferProfiles[player] = profile;
+    } catch (e) {
+      log('Could not update demuxer buffer profile: $e', name: 'PlayerEngine');
+    }
+  }
+
   Future<void> _applyAndroidAudioOutput(Player player) async {
     final native = player.platform;
     if (!Platform.isAndroid ||
@@ -440,6 +467,8 @@ class PlayerEngine {
 
   Uri? _pendingPreloadUri;
   Map<String, String>? _pendingPreloadHeaders;
+  bool _pendingPreloadLossless = false;
+  bool _pendingPreloadWifi = false;
   int? _pendingPreloadSourceBits;
   int? _pendingPreloadSourceRate;
   Uri? _preloadedNextUri;
@@ -596,6 +625,7 @@ class PlayerEngine {
         await native.setProperty('demuxer-readahead-secs', '20');
         await native.setProperty('demuxer-max-bytes', '${4 * 1024 * 1024}');
         await native.setProperty('demuxer-max-back-bytes', '${1024 * 1024}');
+        _bufferProfiles[player] = StreamBufferProfile.lossy;
         await native.setProperty('network-timeout', '15');
         await native.setProperty('stream-lavf-o',
             'reconnect=1,reconnect_streamed=1,reconnect_delay_max=5');
@@ -842,6 +872,8 @@ class PlayerEngine {
       {Map<String, String>? httpHeaders,
       bool autoPlay = true,
       bool atmos = false,
+      bool isLosslessOrHiRes = false,
+      bool isWifi = false,
       Duration? initialPosition,
       int? sourceBits,
       int? sourceRate}) async {
@@ -869,6 +901,14 @@ class PlayerEngine {
 
     try {
       await _nativeConfiguration;
+      if (_disposed || _generation != gen) return EngineCanceled();
+      await _applyBufferProfile(
+        _active,
+        StreamBufferProfile.forStream(
+          isLosslessOrHiRes: isLosslessOrHiRes || atmos,
+          isWifi: isWifi,
+        ),
+      );
       if (_disposed || _generation != gen) return EngineCanceled();
       await _prepareAudio(_active, atmos: atmos);
       if (_disposed || _generation != gen) return EngineCanceled();
@@ -1079,15 +1119,21 @@ class PlayerEngine {
           if (_pendingPreloadUri != null) {
             final uri = _pendingPreloadUri!;
             final headers = _pendingPreloadHeaders;
+            final lossless = _pendingPreloadLossless;
+            final wifi = _pendingPreloadWifi;
             final bits = _pendingPreloadSourceBits;
             final rate = _pendingPreloadSourceRate;
             _pendingPreloadUri = null;
             _pendingPreloadHeaders = null;
+            _pendingPreloadLossless = false;
+            _pendingPreloadWifi = false;
             _pendingPreloadSourceBits = null;
             _pendingPreloadSourceRate = null;
             preloadNext(
               uri,
               httpHeaders: headers,
+              isLosslessOrHiRes: lossless,
+              isWifi: wifi,
               sourceBits: bits,
               sourceRate: rate,
             );
@@ -1241,6 +1287,8 @@ class PlayerEngine {
 
   Future<bool> preloadNext(Uri uri,
       {Map<String, String>? httpHeaders,
+      bool isLosslessOrHiRes = false,
+      bool isWifi = false,
       int? sourceBits,
       int? sourceRate}) async {
     if (_disposed) return false;
@@ -1262,6 +1310,8 @@ class PlayerEngine {
     if (_isTransitioning) {
       _pendingPreloadUri = uri;
       _pendingPreloadHeaders = httpHeaders;
+      _pendingPreloadLossless = isLosslessOrHiRes;
+      _pendingPreloadWifi = isWifi;
       _pendingPreloadSourceBits = sourceBits;
       _pendingPreloadSourceRate = sourceRate;
       _preloadedNextUri = uri;
@@ -1271,6 +1321,14 @@ class PlayerEngine {
 
     try {
       await _nativeConfiguration;
+      if (!current()) return false;
+      await _applyBufferProfile(
+        target,
+        StreamBufferProfile.forStream(
+          isLosslessOrHiRes: isLosslessOrHiRes,
+          isWifi: isWifi,
+        ),
+      );
       if (!current()) return false;
       _playerSourceHints[target] = (bits: sourceBits, rate: sourceRate);
       _appliedSpatialRate.remove(target);
@@ -1287,6 +1345,8 @@ class PlayerEngine {
       _standbyPreloaded = true;
       _pendingPreloadUri = null;
       _pendingPreloadHeaders = null;
+      _pendingPreloadLossless = false;
+      _pendingPreloadWifi = false;
       _pendingPreloadSourceBits = null;
       _pendingPreloadSourceRate = null;
       log('Next track preloaded', name: 'PlayerEngine');

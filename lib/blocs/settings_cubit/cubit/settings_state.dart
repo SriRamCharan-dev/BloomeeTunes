@@ -8,6 +8,8 @@ class SettingsState extends Equatable {
   final String downPath;
   final String downQuality;
   final String strmQuality;
+  final String strmQualityWifi;
+  final String strmQualityMobile;
   final String replayGainMode;
   final String androidAudioOutput;
   final bool autoDownloadLiked;
@@ -45,6 +47,8 @@ class SettingsState extends Equatable {
     required this.downPath,
     required this.downQuality,
     required this.strmQuality,
+    required this.strmQualityWifi,
+    required this.strmQualityMobile,
     required this.replayGainMode,
     required this.androidAudioOutput,
     required this.autoDownloadLiked,
@@ -79,6 +83,8 @@ class SettingsState extends Equatable {
     String? downPath,
     String? downQuality,
     String? strmQuality,
+    String? strmQualityWifi,
+    String? strmQualityMobile,
     String? replayGainMode,
     String? androidAudioOutput,
     bool? autoDownloadLiked,
@@ -112,6 +118,8 @@ class SettingsState extends Equatable {
       downPath: downPath ?? this.downPath,
       downQuality: downQuality ?? this.downQuality,
       strmQuality: strmQuality ?? this.strmQuality,
+      strmQualityWifi: strmQualityWifi ?? this.strmQualityWifi,
+      strmQualityMobile: strmQualityMobile ?? this.strmQualityMobile,
       replayGainMode: replayGainMode ?? this.replayGainMode,
       androidAudioOutput: androidAudioOutput ?? this.androidAudioOutput,
       autoDownloadLiked: autoDownloadLiked ?? this.autoDownloadLiked,
@@ -155,6 +163,8 @@ class SettingsState extends Equatable {
         downPath,
         downQuality,
         strmQuality,
+        strmQualityWifi,
+        strmQualityMobile,
         replayGainMode,
         androidAudioOutput,
         autoDownloadLiked,
@@ -192,6 +202,8 @@ class SettingsInitial extends SettingsState {
           downPath: "",
           downQuality: "Medium",
           strmQuality: "High",
+          strmQualityWifi: "High",
+          strmQualityMobile: "High",
           replayGainMode: ReplayGainValues.off,
           androidAudioOutput: AndroidAudioOutputValues.audioTrack,
           autoDownloadLiked: false,

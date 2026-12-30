@@ -17,11 +17,14 @@ import 'package:Bloomee/services/db/db_provider.dart';
 import 'package:Bloomee/services/plugin/plugin_service.dart';
 import 'package:Bloomee/services/player/stream_quality_selector.dart';
 import 'package:Bloomee/src/rust/api/plugin/commands.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 
 class ResolvedMediaSource {
   final Uri uri;
   final bool isOffline;
   final bool atmos;
+  final bool isLosslessOrHiRes;
+  final bool isWifi;
   final BigInt? expiresAt;
   final int? sourceBits;
   final int? sourceRate;
@@ -37,6 +40,8 @@ class ResolvedMediaSource {
     required this.uri,
     required this.isOffline,
     this.atmos = false,
+    this.isLosslessOrHiRes = false,
+    this.isWifi = false,
     this.expiresAt,
     this.headers,
     this.sourceBits,
@@ -57,14 +62,35 @@ class MediaResolverService {
   final DownloadDAO _downloadDao;
   final SettingsDAO _settingsDao;
   final PluginService _pluginService;
+  final Future<NetworkRouteType> Function()? _networkRouteProvider;
 
   MediaResolverService({
     required DownloadDAO downloadDao,
     required SettingsDAO settingsDao,
     required PluginService pluginService,
+    Future<NetworkRouteType> Function()? networkRouteProvider,
   })  : _downloadDao = downloadDao,
         _settingsDao = settingsDao,
-        _pluginService = pluginService;
+        _pluginService = pluginService,
+        _networkRouteProvider = networkRouteProvider;
+
+  Future<NetworkRouteType> _detectNetworkRoute() async {
+    final override = _networkRouteProvider;
+    if (override != null) return override();
+    try {
+      final routes = await Connectivity().checkConnectivity();
+      if (routes.contains(ConnectivityResult.wifi) ||
+          routes.contains(ConnectivityResult.ethernet)) {
+        return NetworkRouteType.wifi;
+      }
+      if (routes.contains(ConnectivityResult.mobile)) {
+        return NetworkRouteType.mobile;
+      }
+      return NetworkRouteType.other;
+    } catch (_) {
+      return NetworkRouteType.other;
+    }
+  }
 
   /// Factory that creates its own DAO instances from [DBProvider.db].
   factory MediaResolverService.create(PluginService pluginService) {
@@ -167,9 +193,11 @@ class MediaResolverService {
           throw Exception('No streams returned for "${track.title}"');
         }
 
-        final storedQuality = await _settingsDao.getSettingStr(
-          SettingKeys.strmQuality,
-        );
+        final [storedQuality, storedWifi, storedMobile] = await Future.wait([
+          _settingsDao.getSettingStr(SettingKeys.strmQuality),
+          _settingsDao.getSettingStr(SettingKeys.strmQualityWifi),
+          _settingsDao.getSettingStr(SettingKeys.strmQualityMobile),
+        ]);
         final normalizedQuality = normalizeStoredStreamQualityLabel(
           storedQuality,
           fallback: AudioStreamQualityPreference.high.label,
@@ -180,8 +208,12 @@ class MediaResolverService {
             normalizedQuality,
           );
         }
-        final preference = AudioStreamQualityPreferenceX.fromStored(
-          normalizedQuality,
+        final route = await _detectNetworkRoute();
+        final preference = resolveNetworkStreamQuality(
+          wifiQuality: storedWifi,
+          mobileQuality: storedMobile,
+          legacyQuality: normalizedQuality,
+          route: route,
         );
         final selectedStream = StreamQualitySelector.selectPlaybackStream(
           streams,
@@ -212,6 +244,9 @@ class MediaResolverService {
         final resolution = selectedStream == null
             ? (0, 0)
             : StreamQualitySelector.parseResolution(selectedStream);
+        final isLossless = selectedStream != null &&
+            (selectedStream.quality == Quality.lossless ||
+                StreamQualitySelector.isAtmos(selectedStream));
 
         return ResolvedMediaSource(
           uri: uri,
@@ -219,6 +254,8 @@ class MediaResolverService {
           expiresAt: selectedStream?.expiresAt,
           atmos: selectedStream != null &&
               StreamQualitySelector.isAtmos(selectedStream),
+          isLosslessOrHiRes: isLossless,
+          isWifi: route == NetworkRouteType.wifi,
           headers: selectedStream == null
               ? null
               : streamHeadersToMap(selectedStream.headers),

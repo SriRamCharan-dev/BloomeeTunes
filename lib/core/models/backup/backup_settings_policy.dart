@@ -19,6 +19,8 @@ class BackupSettingsPolicy {
   };
   static const stringKeys = {
     SettingKeys.strmQuality,
+    SettingKeys.strmQualityWifi,
+    SettingKeys.strmQualityMobile,
     SettingKeys.replayGainMode,
     SettingKeys.androidAudioOutput,
     SettingKeys.crossfadeDuration,

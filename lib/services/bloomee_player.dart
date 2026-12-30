@@ -810,6 +810,8 @@ class BloomeeMusicPlayer extends BaseAudioHandler
           resolved.$2.uri,
           httpHeaders: resolved.$2.headers,
           atmos: resolved.$2.atmos,
+          isLosslessOrHiRes: resolved.$2.isLosslessOrHiRes,
+          isWifi: resolved.$2.isWifi,
           sourceBits: resolved.$2.sourceBits,
           sourceRate: resolved.$2.sourceRate,
           // Complete loading and establish the resume point before deciding
@@ -983,6 +985,8 @@ class BloomeeMusicPlayer extends BaseAudioHandler
       final ok = await engine.preloadNext(
         source.uri,
         httpHeaders: source.headers,
+        isLosslessOrHiRes: source.isLosslessOrHiRes,
+        isWifi: source.isWifi,
         sourceBits: source.sourceBits,
         sourceRate: source.sourceRate,
       );

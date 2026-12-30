@@ -195,6 +195,16 @@ class SettingsCubit extends Cubit<SettingsState> {
         () => _settingsRepo.getSettingBool(SettingKeys.autoDownloadWifiOnly),
         SettingKeys.autoDownloadWifiOnly,
       ),
+      // [30] strmQualityWifi
+      _readSetting(
+        () => _settingsRepo.getSettingStr(SettingKeys.strmQualityWifi),
+        SettingKeys.strmQualityWifi,
+      ),
+      // [31] strmQualityMobile
+      _readSetting(
+        () => _settingsRepo.getSettingStr(SettingKeys.strmQualityMobile),
+        SettingKeys.strmQualityMobile,
+      ),
     ]);
 
     // Normalize stream quality labels.
@@ -211,6 +221,13 @@ class SettingsCubit extends Cubit<SettingsState> {
     if (rawStrmQ != normalizedStrmQ) {
       _settingsRepo.putSettingStr(SettingKeys.strmQuality, normalizedStrmQ);
     }
+
+    final rawWifiQ = results[30] as String?;
+    final normalizedWifiQ = normalizeStoredStreamQualityLabel(rawWifiQ,
+        fallback: normalizedStrmQ);
+    final rawMobileQ = results[31] as String?;
+    final normalizedMobileQ = normalizeStoredStreamQualityLabel(rawMobileQ,
+        fallback: normalizedStrmQ);
 
     // Parse chart map.
     Map chartMap = {};
@@ -300,6 +317,8 @@ class SettingsCubit extends Cubit<SettingsState> {
       downPath: results[2] as String,
       downQuality: normalizedDownQ,
       strmQuality: normalizedStrmQ,
+      strmQualityWifi: normalizedWifiQ,
+      strmQualityMobile: normalizedMobileQ,
       replayGainMode: replayGainMode,
       androidAudioOutput: androidAudioOutput,
       autoDownloadLiked: (results[28] as bool?) ?? false,
@@ -439,8 +458,28 @@ class SettingsCubit extends Cubit<SettingsState> {
   Future<void> setStrmQuality(String v) async {
     final n = normalizeStoredStreamQualityLabel(v,
         fallback: AudioStreamQualityPreference.high.label);
-    await _settingsRepo.putSettingStr(SettingKeys.strmQuality, n);
-    emit(state.copyWith(strmQuality: n));
+    await Future.wait([
+      _settingsRepo.putSettingStr(SettingKeys.strmQuality, n),
+      _settingsRepo.putSettingStr(SettingKeys.strmQualityWifi, n),
+    ]);
+    emit(state.copyWith(strmQuality: n, strmQualityWifi: n));
+  }
+
+  Future<void> setStrmQualityWifi(String v) async {
+    final n = normalizeStoredStreamQualityLabel(v,
+        fallback: AudioStreamQualityPreference.high.label);
+    await Future.wait([
+      _settingsRepo.putSettingStr(SettingKeys.strmQualityWifi, n),
+      _settingsRepo.putSettingStr(SettingKeys.strmQuality, n),
+    ]);
+    emit(state.copyWith(strmQuality: n, strmQualityWifi: n));
+  }
+
+  Future<void> setStrmQualityMobile(String v) async {
+    final n = normalizeStoredStreamQualityLabel(v,
+        fallback: AudioStreamQualityPreference.high.label);
+    await _settingsRepo.putSettingStr(SettingKeys.strmQualityMobile, n);
+    emit(state.copyWith(strmQualityMobile: n));
   }
 
   Future<void> setReplayGainMode(String v) async {

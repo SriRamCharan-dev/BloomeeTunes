@@ -54,6 +54,8 @@ class PlayerSettings extends StatelessWidget {
       body: BlocBuilder<SettingsCubit, SettingsState>(
         buildWhen: (prev, curr) =>
             prev.strmQuality != curr.strmQuality ||
+            prev.strmQualityWifi != curr.strmQualityWifi ||
+            prev.strmQualityMobile != curr.strmQualityMobile ||
             prev.replayGainMode != curr.replayGainMode ||
             prev.androidAudioOutput != curr.androidAudioOutput ||
             prev.autoPlay != curr.autoPlay ||
@@ -84,19 +86,38 @@ class PlayerSettings extends StatelessWidget {
               SettingCard(
                 children: [
                   SettingQualityChipRow(
-                    icon: MingCute.cellphone_vibration_line,
-                    title: l10n.playerSettingStreamQuality,
-                    subtitle: 'Prefer the selected source on the next track. '
-                        'Lossless accepts untagged lossless and falls back to Hi-Res when CD quality is absent. '
-                        'Hi-Res requires lossless audio above 48 kHz at 24 bits or more.',
+                    icon: Icons.wifi_rounded,
+                    title: 'Wi-Fi streaming quality',
+                    subtitle: 'Applied on the next track over Wi-Fi or Ethernet. '
+                        'High picks lossy High (Opus/AAC) before Lossless. '
+                        'Hi-Res requires >=24-bit and >48 kHz lossless sources.',
                     options: qualities.values.toList(),
-                    selected: qualities[state.strmQuality] ??
+                    selected: qualities[state.strmQualityWifi] ??
                         l10n.playerSettingQualityHigh,
                     onSelected: (v) async {
                       final key = qualities.entries
                           .firstWhere((entry) => entry.value == v)
                           .key;
-                      await context.read<SettingsCubit>().setStrmQuality(key);
+                      await context.read<SettingsCubit>().setStrmQualityWifi(key);
+                      await player.refreshAudioSource();
+                    },
+                  ),
+                  const SettingDivider(),
+                  SettingQualityChipRow(
+                    icon: MingCute.cellphone_vibration_line,
+                    title: 'Mobile data quality',
+                    subtitle:
+                        'Separate ceiling for 4G/5G playback to save data while keeping Opus 48 kHz preferred within each tier.',
+                    options: qualities.values.toList(),
+                    selected: qualities[state.strmQualityMobile] ??
+                        l10n.playerSettingQualityHigh,
+                    onSelected: (v) async {
+                      final key = qualities.entries
+                          .firstWhere((entry) => entry.value == v)
+                          .key;
+                      await context
+                          .read<SettingsCubit>()
+                          .setStrmQualityMobile(key);
                       await player.refreshAudioSource();
                     },
                   ),
