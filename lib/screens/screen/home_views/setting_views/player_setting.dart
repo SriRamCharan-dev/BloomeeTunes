@@ -57,6 +57,7 @@ class PlayerSettings extends StatelessWidget {
             prev.strmQualityWifi != curr.strmQualityWifi ||
             prev.strmQualityMobile != curr.strmQualityMobile ||
             prev.replayGainMode != curr.replayGainMode ||
+            prev.replayGainFallback != curr.replayGainFallback ||
             prev.androidAudioOutput != curr.androidAudioOutput ||
             prev.autoPlay != curr.autoPlay ||
             prev.autoResolveUnavailableTracks !=
@@ -143,7 +144,7 @@ class PlayerSettings extends StatelessWidget {
                     icon: Icons.volume_down_rounded,
                     title: 'ReplayGain normalization',
                     subtitle:
-                        'Evens out volume jumps using ReplayGain tags with clipping protection. Untagged streams stay at unity gain.',
+                        'Evens out volume jumps using ReplayGain tags with clipping protection.',
                     options: ReplayGainMode.values.map((m) => m.label).toList(),
                     selected: ReplayGainMode.fromStored(state.replayGainMode)
                         .label,
@@ -156,6 +157,30 @@ class PlayerSettings extends StatelessWidget {
                       await player.configureReplayGain(mode);
                     },
                   ),
+                  if (ReplayGainMode.fromStored(state.replayGainMode) !=
+                      ReplayGainMode.off) ...[
+                    const SettingDivider(),
+                    SettingQualityChipRow(
+                      icon: Icons.tune_rounded,
+                      title: 'Untagged track fallback',
+                      subtitle:
+                          'Applies conservative attenuation to streams missing ReplayGain tags so loud pop tracks match normalized songs.',
+                      options: ReplayGainFallbackLevel.values
+                          .map((l) => l.label)
+                          .toList(),
+                      selected: ReplayGainFallbackLevel.fromStored(
+                        state.replayGainFallback,
+                      ).label,
+                      onSelected: (label) async {
+                        final level = ReplayGainFallbackLevel.values
+                            .firstWhere((l) => l.label == label);
+                        await context
+                            .read<SettingsCubit>()
+                            .setReplayGainFallback(level.key);
+                        await player.configureReplayGainFallback(level);
+                      },
+                    ),
+                  ],
                   if (Platform.isAndroid) ...[
                     const SettingDivider(),
                     SettingQualityChipRow(

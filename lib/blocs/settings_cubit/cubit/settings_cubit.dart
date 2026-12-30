@@ -1,4 +1,5 @@
 import 'package:Bloomee/repository/backup/backup_repository.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:developer';
 import 'package:Bloomee/core/constants/setting_keys.dart';
@@ -14,6 +15,8 @@ part 'settings_state.dart';
 class SettingsCubit extends Cubit<SettingsState> {
   final SettingsRepository _settingsRepo;
   final BackupRepository _backupRepository;
+  int _replayGainFallbackSeq = 0;
+  Future<void> _replayGainFallbackWrite = Future<void>.value();
 
   SettingsCubit(this._settingsRepo,
       {required BackupRepository backupRepository})
@@ -205,6 +208,12 @@ class SettingsCubit extends Cubit<SettingsState> {
         () => _settingsRepo.getSettingStr(SettingKeys.strmQualityMobile),
         SettingKeys.strmQualityMobile,
       ),
+      // [32] replayGainFallback
+      _readSetting(
+        () => _settingsRepo.getSettingStr(SettingKeys.replayGainFallback,
+            defaultValue: ReplayGainFallbackValues.off),
+        SettingKeys.replayGainFallback,
+      ),
     ]);
 
     // Normalize stream quality labels.
@@ -300,6 +309,15 @@ class SettingsCubit extends Cubit<SettingsState> {
         ? rawReplayGain!
         : ReplayGainValues.off;
 
+    final rawReplayGainFallback = (results[32] as String?)?.trim().toLowerCase();
+    final replayGainFallback = const [
+      ReplayGainFallbackValues.off,
+      ReplayGainFallbackValues.balanced,
+      ReplayGainFallbackValues.quiet,
+    ].contains(rawReplayGainFallback)
+        ? rawReplayGainFallback!
+        : ReplayGainFallbackValues.off;
+
     final rawAndroidAo = (results[27] as String?)?.trim().toLowerCase();
     final androidAudioOutput =
         rawAndroidAo == AndroidAudioOutputValues.openSles
@@ -320,6 +338,7 @@ class SettingsCubit extends Cubit<SettingsState> {
       strmQualityWifi: normalizedWifiQ,
       strmQualityMobile: normalizedMobileQ,
       replayGainMode: replayGainMode,
+      replayGainFallback: replayGainFallback,
       androidAudioOutput: androidAudioOutput,
       autoDownloadLiked: (results[28] as bool?) ?? false,
       autoDownloadWifiOnly: (results[29] as bool?) ?? true,
@@ -492,6 +511,45 @@ class SettingsCubit extends Cubit<SettingsState> {
         : ReplayGainValues.off;
     await _settingsRepo.putSettingStr(SettingKeys.replayGainMode, normalized);
     emit(state.copyWith(replayGainMode: normalized));
+  }
+
+  Future<void> setReplayGainFallback(String v) {
+    final trimmed = v.trim().toLowerCase();
+    final normalized = const [
+      ReplayGainFallbackValues.off,
+      ReplayGainFallbackValues.balanced,
+      ReplayGainFallbackValues.quiet,
+    ].contains(trimmed)
+        ? trimmed
+        : ReplayGainFallbackValues.off;
+    final seq = ++_replayGainFallbackSeq;
+    final prev = _replayGainFallbackWrite;
+    final completer = Completer<void>();
+
+    _replayGainFallbackWrite = prev.catchError((_) {}).then((_) async {
+      if (seq != _replayGainFallbackSeq || isClosed) {
+        completer.complete();
+        return;
+      }
+      try {
+        await _settingsRepo.putSettingStr(
+          SettingKeys.replayGainFallback,
+          normalized,
+        );
+        if (seq == _replayGainFallbackSeq && !isClosed) {
+          emit(state.copyWith(replayGainFallback: normalized));
+        }
+        completer.complete();
+      } catch (e, st) {
+        if (seq == _replayGainFallbackSeq && !isClosed) {
+          completer.completeError(e, st);
+        } else {
+          completer.complete();
+        }
+      }
+    });
+
+    return completer.future;
   }
 
   Future<void> setAndroidAudioOutput(String v) async {

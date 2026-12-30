@@ -33,6 +33,27 @@ enum ReplayGainMode {
   }
 }
 
+/// Fallback gain applied to tracks lacking ReplayGain tags when normalization
+/// is active (`Track` or `Album`).
+enum ReplayGainFallbackLevel {
+  off('off', 'Off (0 dB)', 0),
+  balanced('balanced', 'Balanced (-3 dB)', -3),
+  quiet('quiet', 'Quiet (-6 dB)', -6);
+
+  final String key;
+  final String label;
+  final int db;
+  const ReplayGainFallbackLevel(this.key, this.label, this.db);
+
+  static ReplayGainFallbackLevel fromStored(String? value) {
+    final normalized = value?.trim().toLowerCase();
+    for (final level in values) {
+      if (level.key == normalized) return level;
+    }
+    return ReplayGainFallbackLevel.off;
+  }
+}
+
 enum AndroidAudioOutput {
   audioTrack('audiotrack', 'AudioTrack', 'audiotrack,opensles'),
   openSles('opensles', 'OpenSL ES', 'opensles');
@@ -131,6 +152,7 @@ class PlayerEngine {
   SpatialMode spatialMode = SpatialMode.off;
   int headRadius = 88;
   ReplayGainMode _replayGainMode = ReplayGainMode.off;
+  ReplayGainFallbackLevel _replayGainFallback = ReplayGainFallbackLevel.off;
   AndroidAudioOutput _androidAudioOutput = AndroidAudioOutput.audioTrack;
   final bool _useFilterLimiter;
   bool _filterLimiterUnavailable = false;
@@ -144,6 +166,7 @@ class PlayerEngine {
   bool get bypassMixer =>
       spatialMode == SpatialMode.hdmi || _passthrough.contains(_active);
   ReplayGainMode get replayGainMode => _replayGainMode;
+  ReplayGainFallbackLevel get replayGainFallback => _replayGainFallback;
   AndroidAudioOutput get androidAudioOutput => _androidAudioOutput;
   bool get usesFilterLimiter => _useFilterLimiter && !_filterLimiterUnavailable;
   double get eqPreampDb => _eqEnabled ? computeAutoPreampDb(_eqBandGains()) : 0.0;
@@ -319,9 +342,28 @@ class PlayerEngine {
     await _applyEqualizer();
   }
 
+  final Map<Player, Future<void>> _replayGainChains = {};
+  final Map<Player, int> _replayGainEpochs = {};
+
+  int _nextReplayGainEpoch(Player player) =>
+      _replayGainEpochs[player] = (_replayGainEpochs[player] ?? 0) + 1;
+
   Future<void> setReplayGainMode(ReplayGainMode mode) async {
+    if (_disposed) return;
     _replayGainMode = mode;
     await _nativeConfiguration;
+    if (_disposed) return;
+    await Future.wait([
+      _applyReplayGain(_playerA),
+      _applyReplayGain(_playerB),
+    ]);
+  }
+
+  Future<void> setReplayGainFallback(ReplayGainFallbackLevel level) async {
+    if (_disposed) return;
+    _replayGainFallback = level;
+    await _nativeConfiguration;
+    if (_disposed) return;
     await Future.wait([
       _applyReplayGain(_playerA),
       _applyReplayGain(_playerB),
@@ -379,23 +421,43 @@ class PlayerEngine {
     }
   }
 
-  Future<void> _applyReplayGain(Player player) async {
+  Future<void> _applyReplayGain(Player player) {
     final native = player.platform;
-    if (native is! NativePlayer) return;
-    try {
-      if (_passthrough.contains(player) ||
-          _replayGainMode == ReplayGainMode.off) {
-        await native.setProperty('replaygain', 'no');
-        await native.setProperty('replaygain-fallback', '0');
-        return;
+    if (_disposed || native is! NativePlayer) return Future<void>.value();
+    final epoch = _nextReplayGainEpoch(player);
+    final previous = _replayGainChains[player] ?? Future<void>.value();
+    bool isCurrent() => !_disposed && _replayGainEpochs[player] == epoch;
+
+    final next = previous.catchError((_) {}).then((_) async {
+      if (!isCurrent()) return;
+      try {
+        if (_passthrough.contains(player) ||
+            _replayGainMode == ReplayGainMode.off) {
+          await native.setProperty('replaygain', 'no');
+          if (!isCurrent()) return;
+          await native.setProperty('replaygain-fallback', '0');
+          return;
+        }
+        await native.setProperty('replaygain', _replayGainMode.key);
+        if (!isCurrent()) return;
+        await native.setProperty('replaygain-preamp', '0');
+        if (!isCurrent()) return;
+        await native.setProperty('replaygain-clip', 'no');
+        if (!isCurrent()) return;
+        await native.setProperty(
+          'replaygain-fallback',
+          '${_replayGainFallback.db}',
+        );
+      } catch (e) {
+        log('ReplayGain configuration unavailable: $e', name: 'PlayerEngine');
       }
-      await native.setProperty('replaygain', _replayGainMode.key);
-      await native.setProperty('replaygain-preamp', '0');
-      await native.setProperty('replaygain-clip', 'no');
-      await native.setProperty('replaygain-fallback', '0');
-    } catch (e) {
-      log('ReplayGain configuration unavailable: $e', name: 'PlayerEngine');
-    }
+    });
+    _replayGainChains[player] = next;
+    return next.whenComplete(() {
+      if (identical(_replayGainChains[player], next)) {
+        _replayGainChains.remove(player);
+      }
+    });
   }
 
   // Change route before the decoder negotiates its output.
@@ -409,6 +471,7 @@ class PlayerEngine {
       }
       await native.setProperty('audio-exclusive', 'no');
       _passthrough.remove(player);
+      _nextReplayGainEpoch(player);
     }
 
     if (_passthrough.contains(player)) await reset();
@@ -422,6 +485,7 @@ class PlayerEngine {
     }
     if (spatialMode == SpatialMode.hdmi && atmos) {
       _passthrough.add(player);
+      _nextReplayGainEpoch(player);
       try {
         await native.setProperty('af', '');
         await native.setProperty('audio-exclusive', 'yes');

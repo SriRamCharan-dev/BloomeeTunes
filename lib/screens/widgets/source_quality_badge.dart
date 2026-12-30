@@ -1,9 +1,32 @@
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/core/theme/afterglow_ui.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
+import 'package:Bloomee/services/player/android_spatial.dart';
 import 'package:Bloomee/services/player/source_audio_info.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+
+/// Builds the honest signal-path detail text shown when tapping
+/// [SourceQualityBadge]. Kept pure for unit testing.
+String buildSignalPathSummary({
+  required SourceAudioInfo source,
+  required String output,
+  AudioRouteInfo route = AudioRouteInfo.unknown,
+  String? networkLabel,
+}) {
+  final cleanNetwork = networkLabel?.trim();
+  final sections = <String>[
+    'Source (pre-mixer)\n${source.detailSummary}',
+    'Post-mixer output\n$output',
+    if (route.kind != AudioRouteKind.unknown) 'Output route\n${route.label}',
+    if (cleanNetwork != null && cleanNetwork.isNotEmpty)
+      'Network\n$cleanNetwork',
+    if (source.isLossless && route.isLossyWireless)
+      'Wireless note\nBluetooth re-encodes lossless audio lossy (e.g., AAC or LHDC depending on your phone and earbuds).',
+  ];
+  return sections.join('\n\n');
+}
 
 /// Compact Afterglow Liquid Glass pill showing live pre-mixer codec, bitrate,
 /// and sample rate directly from libmpv. Renders nothing when unavailable so
@@ -11,12 +34,38 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 class SourceQualityBadge extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final bool compact;
+  final Future<AudioRouteInfo> Function()? routeProvider;
+  final Future<String?> Function()? networkLabelProvider;
 
   const SourceQualityBadge({
     super.key,
     this.padding = EdgeInsets.zero,
     this.compact = false,
+    this.routeProvider,
+    this.networkLabelProvider,
   });
+
+  Future<String?> _detectNetworkLabel() async {
+    try {
+      final override = networkLabelProvider;
+      if (override != null) return await override();
+      final routes = await Connectivity().checkConnectivity();
+      if (routes.contains(ConnectivityResult.wifi)) return 'Wi-Fi';
+      if (routes.contains(ConnectivityResult.ethernet)) return 'Ethernet';
+      if (routes.contains(ConnectivityResult.mobile)) return 'Mobile Data';
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<AudioRouteInfo> _detectAudioRoute() async {
+    try {
+      return await (routeProvider?.call() ?? AndroidSpatial.audioRoute());
+    } catch (_) {
+      return AudioRouteInfo.unknown;
+    }
+  }
 
   Future<void> _showDetails(BuildContext context, SourceAudioInfo info) async {
     final engine = context.read<BloomeePlayerCubit>().bloomeePlayer.engine;
@@ -24,8 +73,15 @@ class SourceQualityBadge extends StatelessWidget {
     try {
       current = (await engine.refreshSourceInfo()) ?? info;
     } catch (_) {}
-    final output = await engine.outputInfo();
+    String output;
+    try {
+      output = await engine.outputInfo();
+    } catch (_) {
+      output = 'Output unavailable';
+    }
     if (!context.mounted) return;
+    final routeFuture = _detectAudioRoute();
+    final networkFuture = _detectNetworkLabel();
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -60,13 +116,24 @@ class SourceQualityBadge extends StatelessWidget {
           ],
         ),
         content: SingleChildScrollView(
-          child: Text(
-            'Source (pre-mixer)\n${current.detailSummary}\n\nPost-mixer output\n$output',
-            style: const TextStyle(
-              fontFamily: 'Gilroy',
-              fontSize: 13.5,
-              height: 1.45,
-              color: AppTheme.primaryColor2,
+          child: FutureBuilder<AudioRouteInfo>(
+            future: routeFuture,
+            builder: (context, routeSnapshot) => FutureBuilder<String?>(
+              future: networkFuture,
+              builder: (context, networkSnapshot) => Text(
+                buildSignalPathSummary(
+                  source: current,
+                  output: output,
+                  route: routeSnapshot.data ?? AudioRouteInfo.unknown,
+                  networkLabel: networkSnapshot.data,
+                ),
+                style: const TextStyle(
+                  fontFamily: 'Gilroy',
+                  fontSize: 13.5,
+                  height: 1.45,
+                  color: AppTheme.primaryColor2,
+                ),
+              ),
             ),
           ),
         ),

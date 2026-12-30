@@ -22,6 +22,7 @@ class BackupSettingsPolicy {
     SettingKeys.strmQualityWifi,
     SettingKeys.strmQualityMobile,
     SettingKeys.replayGainMode,
+    SettingKeys.replayGainFallback,
     SettingKeys.androidAudioOutput,
     SettingKeys.crossfadeDuration,
     SettingKeys.eqBandGains,
@@ -53,6 +54,12 @@ class BackupSettingsPolicy {
           ReplayGainValues.off,
           ReplayGainValues.track,
           ReplayGainValues.album,
+        ].contains(value);
+      case SettingKeys.replayGainFallback:
+        return [
+          ReplayGainFallbackValues.off,
+          ReplayGainFallbackValues.balanced,
+          ReplayGainFallbackValues.quiet,
         ].contains(value);
       case SettingKeys.androidAudioOutput:
         return [

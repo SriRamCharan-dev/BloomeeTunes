@@ -335,6 +335,14 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     await dao.putSettingStr(SettingKeys.replayGainMode, mode.key);
   }
 
+  Future<void> configureReplayGainFallback(
+    ReplayGainFallbackLevel level,
+  ) async {
+    await engine.setReplayGainFallback(level);
+    final dao = SettingsDAO(DBProvider.db);
+    await dao.putSettingStr(SettingKeys.replayGainFallback, level.key);
+  }
+
   Future<void> configureAndroidAudioOutput(AndroidAudioOutput backend) async {
     await engine.setAndroidAudioOutput(backend);
     final dao = SettingsDAO(DBProvider.db);
@@ -355,6 +363,10 @@ class BloomeeMusicPlayer extends BaseAudioHandler
               88;
       _resolver.mode = mode;
       await engine.setSpatialMode(mode, radius);
+      final replayGainFallback = ReplayGainFallbackLevel.fromStored(
+        await dao.getSettingStr(SettingKeys.replayGainFallback),
+      );
+      await engine.setReplayGainFallback(replayGainFallback);
       final replayGain = ReplayGainMode.fromStored(
         await dao.getSettingStr(SettingKeys.replayGainMode),
       );

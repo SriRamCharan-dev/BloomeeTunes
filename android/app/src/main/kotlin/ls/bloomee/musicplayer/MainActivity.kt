@@ -94,6 +94,10 @@ class MainActivity : AudioServiceActivity() {
                         )
                     }.isSuccess
                     result.success(opened)
+                } else if (call.method == "audioRoute") {
+                    val route = runCatching { detectAudioRoute(audio) }
+                        .getOrElse { mapOf("kind" to "unknown", "name" to null) }
+                    result.success(route)
                 } else if (call.method != "status") {
                     result.notImplemented()
                 } else if (Build.VERSION.SDK_INT < 33) {
@@ -181,6 +185,60 @@ class MainActivity : AudioServiceActivity() {
             }
         }
         return mapOf("connected" to false, "name" to null)
+    }
+
+    private fun detectAudioRoute(audio: AudioManager): Map<String, Any?> {
+        val outputs: List<AudioDeviceInfo> = if (Build.VERSION.SDK_INT >= 33) {
+            runCatching {
+                val music = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                audio.getAudioDevicesForAttributes(music)
+            }.getOrNull()?.takeIf { it.isNotEmpty() }
+                ?: audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+        } else {
+            audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+        }
+        val usbTypes = buildSet {
+            add(AudioDeviceInfo.TYPE_USB_DEVICE)
+            if (Build.VERSION.SDK_INT >= 26) {
+                add(AudioDeviceInfo.TYPE_USB_HEADSET)
+            }
+        }
+        val btTypes = buildSet {
+            add(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+            if (Build.VERSION.SDK_INT >= 31) {
+                add(AudioDeviceInfo.TYPE_BLE_HEADSET)
+                add(AudioDeviceInfo.TYPE_BLE_SPEAKER)
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                add(AudioDeviceInfo.TYPE_BLE_BROADCAST)
+            }
+        }
+        val wiredTypes = setOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_LINE_ANALOG,
+            AudioDeviceInfo.TYPE_LINE_DIGITAL,
+        )
+
+        outputs.firstOrNull { usbTypes.contains(it.type) }?.let { dev ->
+            val name = dev.productName?.toString()?.trim().takeIf { !it.isNullOrEmpty() }
+            return mapOf("kind" to "usb", "name" to name)
+        }
+        outputs.firstOrNull { btTypes.contains(it.type) }?.let { dev ->
+            val name = dev.productName?.toString()?.trim().takeIf { !it.isNullOrEmpty() }
+            return mapOf("kind" to "bluetooth", "name" to name)
+        }
+        outputs.firstOrNull { wiredTypes.contains(it.type) }?.let { dev ->
+            val name = dev.productName?.toString()?.trim().takeIf { !it.isNullOrEmpty() }
+            return mapOf("kind" to "wired", "name" to name)
+        }
+        if (outputs.any { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }) {
+            return mapOf("kind" to "speaker", "name" to null)
+        }
+        return mapOf("kind" to "unknown", "name" to null)
     }
 
     override fun onNewIntent(intent: Intent) {

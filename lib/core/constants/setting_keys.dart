@@ -14,6 +14,7 @@ class SettingKeys {
   static const String spatialMode = 'spatialMode';
   static const String headRadius = 'headRadius';
   static const String replayGainMode = 'replayGainMode';
+  static const String replayGainFallback = 'replayGainFallback';
   static const String androidAudioOutput = 'androidAudioOutput';
   static const String strmQuality = "streamQuality";
   static const String strmQualityWifi = "streamQualityWifi";
@@ -168,6 +169,15 @@ class ReplayGainValues {
   static const String off = 'off';
   static const String track = 'track';
   static const String album = 'album';
+}
+
+/// Valid values for [SettingKeys.replayGainFallback].
+class ReplayGainFallbackValues {
+  ReplayGainFallbackValues._();
+
+  static const String off = 'off';
+  static const String balanced = 'balanced';
+  static const String quiet = 'quiet';
 }
 
 /// Valid values for [SettingKeys.androidAudioOutput].

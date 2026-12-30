@@ -11,6 +11,7 @@ class SettingsState extends Equatable {
   final String strmQualityWifi;
   final String strmQualityMobile;
   final String replayGainMode;
+  final String replayGainFallback;
   final String androidAudioOutput;
   final bool autoDownloadLiked;
   final bool autoDownloadWifiOnly;
@@ -50,6 +51,7 @@ class SettingsState extends Equatable {
     required this.strmQualityWifi,
     required this.strmQualityMobile,
     required this.replayGainMode,
+    required this.replayGainFallback,
     required this.androidAudioOutput,
     required this.autoDownloadLiked,
     required this.autoDownloadWifiOnly,
@@ -86,6 +88,7 @@ class SettingsState extends Equatable {
     String? strmQualityWifi,
     String? strmQualityMobile,
     String? replayGainMode,
+    String? replayGainFallback,
     String? androidAudioOutput,
     bool? autoDownloadLiked,
     bool? autoDownloadWifiOnly,
@@ -121,6 +124,7 @@ class SettingsState extends Equatable {
       strmQualityWifi: strmQualityWifi ?? this.strmQualityWifi,
       strmQualityMobile: strmQualityMobile ?? this.strmQualityMobile,
       replayGainMode: replayGainMode ?? this.replayGainMode,
+      replayGainFallback: replayGainFallback ?? this.replayGainFallback,
       androidAudioOutput: androidAudioOutput ?? this.androidAudioOutput,
       autoDownloadLiked: autoDownloadLiked ?? this.autoDownloadLiked,
       autoDownloadWifiOnly: autoDownloadWifiOnly ?? this.autoDownloadWifiOnly,
@@ -166,6 +170,7 @@ class SettingsState extends Equatable {
         strmQualityWifi,
         strmQualityMobile,
         replayGainMode,
+        replayGainFallback,
         androidAudioOutput,
         autoDownloadLiked,
         autoDownloadWifiOnly,
@@ -205,6 +210,7 @@ class SettingsInitial extends SettingsState {
           strmQualityWifi: "High",
           strmQualityMobile: "High",
           replayGainMode: ReplayGainValues.off,
+          replayGainFallback: ReplayGainFallbackValues.off,
           androidAudioOutput: AndroidAudioOutputValues.audioTrack,
           autoDownloadLiked: false,
           autoDownloadWifiOnly: true,
