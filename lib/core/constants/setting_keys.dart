@@ -16,6 +16,7 @@ class SettingKeys {
   static const String replayGainMode = 'replayGainMode';
   static const String replayGainFallback = 'replayGainFallback';
   static const String androidAudioOutput = 'androidAudioOutput';
+  static const String usbBitPerfect = 'usbBitPerfect';
   static const String strmQuality = "streamQuality";
   static const String strmQualityWifi = "streamQualityWifi";
   static const String strmQualityMobile = "streamQualityMobile";

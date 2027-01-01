@@ -16,6 +16,7 @@ class BackupSettingsPolicy {
     SettingKeys.localMusicConfirmDelete,
     SettingKeys.autoDownloadLiked,
     SettingKeys.autoDownloadWifiOnly,
+    SettingKeys.usbBitPerfect,
   };
   static const stringKeys = {
     SettingKeys.strmQuality,

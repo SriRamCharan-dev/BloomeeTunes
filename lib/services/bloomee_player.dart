@@ -2,6 +2,7 @@ import 'dart:developer';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'player/android_spatial.dart';
 import 'player/spatial_audio.dart';
 
 import 'package:Bloomee/core/adapters/track_adapter.dart';
@@ -78,8 +79,15 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   BehaviorSubject<LoopMode> loopMode =
       BehaviorSubject<LoopMode>.seeded(LoopMode.off);
   BehaviorSubject<bool> isResolving = BehaviorSubject<bool>.seeded(false);
+  BehaviorSubject<UsbBitPerfectStatus> usbBitPerfectStatus =
+      BehaviorSubject<UsbBitPerfectStatus>.seeded(
+    UsbBitPerfectStatus.unsupported,
+  );
 
   bool _isDisposed = false;
+  bool _usbBitPerfectEnabled = false;
+  int _usbBitPerfectSeq = 0;
+  int? _lastUsbDeviceId;
 
   // ── Concurrency tokens ─────────────────────────────────────────────────────
   CancelableCompleter<void>? _playCompleter;
@@ -336,9 +344,11 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   }
 
   Future<void> configureReplayGainFallback(
-    ReplayGainFallbackLevel level,
-  ) async {
+    ReplayGainFallbackLevel level, {
+    bool persist = true,
+  }) async {
     await engine.setReplayGainFallback(level);
+    if (!persist) return;
     final dao = SettingsDAO(DBProvider.db);
     await dao.putSettingStr(SettingKeys.replayGainFallback, level.key);
   }
@@ -347,6 +357,106 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     await engine.setAndroidAudioOutput(backend);
     final dao = SettingsDAO(DBProvider.db);
     await dao.putSettingStr(SettingKeys.androidAudioOutput, backend.key);
+  }
+
+  void _emitUsbBitPerfectStatus(UsbBitPerfectStatus status) {
+    if (!_isDisposed && !usbBitPerfectStatus.isClosed) {
+      usbBitPerfectStatus.add(status);
+    }
+  }
+
+  Future<void> _usbEngineSyncChain = Future<void>.value();
+
+  void _recordUsbDeviceId(UsbBitPerfectStatus status) {
+    if (!status.deviceConnected) {
+      _lastUsbDeviceId = null;
+    } else if (status.reason != 'query_failed') {
+      _lastUsbDeviceId = status.deviceId;
+    }
+  }
+
+  Future<void> _syncEngineUsbBitPerfect(bool active) {
+    final next = _usbEngineSyncChain.catchError((_) {}).then((_) async {
+      if (_isDisposed) return;
+      try {
+        await engine.setUsbBitPerfectActive(active);
+      } catch (e) {
+        log('USB bit-perfect engine sync failed: $e',
+            name: 'BloomeeMusicPlayer');
+      }
+    });
+    _usbEngineSyncChain = next;
+    return next;
+  }
+
+  Future<UsbBitPerfectStatus> refreshUsbBitPerfect({
+    bool reengageIfEnabled = false,
+  }) async {
+    if (_isDisposed || !Platform.isAndroid) {
+      return UsbBitPerfectStatus.unsupported;
+    }
+    final seq = ++_usbBitPerfectSeq;
+    var status = await AndroidSpatial.usbBitPerfectStatus();
+    if (_isDisposed || seq != _usbBitPerfectSeq) return status;
+    if (reengageIfEnabled &&
+        _usbBitPerfectEnabled &&
+        status.deviceConnected &&
+        status.supported &&
+        !status.active &&
+        status.reason == null) {
+      status = await AndroidSpatial.setUsbBitPerfect(enabled: true);
+      if (_isDisposed || seq != _usbBitPerfectSeq) return status;
+    }
+    _recordUsbDeviceId(status);
+    await _syncEngineUsbBitPerfect(status.isEngaged);
+    if (_isDisposed || seq != _usbBitPerfectSeq) return status;
+    _emitUsbBitPerfectStatus(status);
+    return status;
+  }
+
+  /// Applies the user's opt-in USB bit-perfect preference to the Android 14+
+  /// mixer API without writing Isar (SettingsCubit is the single writer).
+  Future<UsbBitPerfectStatus> configureUsbBitPerfect(bool enabled) async {
+    _usbBitPerfectEnabled = enabled;
+    if (_isDisposed || !Platform.isAndroid) {
+      return UsbBitPerfectStatus.unsupported;
+    }
+    final seq = ++_usbBitPerfectSeq;
+    final status = await AndroidSpatial.setUsbBitPerfect(enabled: enabled);
+    if (_isDisposed || seq != _usbBitPerfectSeq) return status;
+    _recordUsbDeviceId(status);
+    await _syncEngineUsbBitPerfect(status.isEngaged);
+    if (_isDisposed || seq != _usbBitPerfectSeq) return status;
+    _emitUsbBitPerfectStatus(status);
+    return status;
+  }
+
+  void _onUsbBitPerfectChanged(UsbBitPerfectStatus status) {
+    if (_isDisposed) return;
+    final seq = ++_usbBitPerfectSeq;
+    final isQueryFailed = status.reason == 'query_failed';
+    final isNewUsbDevice = !isQueryFailed &&
+        status.deviceConnected &&
+        status.deviceId != _lastUsbDeviceId;
+    _recordUsbDeviceId(status);
+    if (!_usbBitPerfectEnabled && status.isEngaged) {
+      // Do not blindly re-enable DSP bypass from a possibly queued push after
+      // disable; re-probe the live OS mixer state under sequence ordering.
+      unawaited(refreshUsbBitPerfect());
+      return;
+    }
+    if (_usbBitPerfectEnabled &&
+        isNewUsbDevice &&
+        status.supported &&
+        !status.active &&
+        status.reason == null) {
+      unawaited(configureUsbBitPerfect(true));
+      return;
+    }
+    unawaited(_syncEngineUsbBitPerfect(status.isEngaged).then((_) {
+      if (_isDisposed || seq != _usbBitPerfectSeq) return;
+      _emitUsbBitPerfectStatus(status);
+    }));
   }
 
   Future<void> reloadPreferences() => _restoreEngineSettings();
@@ -375,6 +485,20 @@ class BloomeeMusicPlayer extends BaseAudioHandler
         await dao.getSettingStr(SettingKeys.androidAudioOutput),
       );
       await engine.setAndroidAudioOutput(androidAo);
+      final usbBitPerfect =
+          await dao.getSettingBool(SettingKeys.usbBitPerfect) ?? false;
+      _usbBitPerfectEnabled = usbBitPerfect;
+      if (Platform.isAndroid && !_isDisposed) {
+        AndroidSpatial.setUsbBitPerfectChangedListener(_onUsbBitPerfectChanged);
+        if (usbBitPerfect) {
+          await configureUsbBitPerfect(true);
+        } else {
+          final live = await refreshUsbBitPerfect();
+          if (live.active && !_isDisposed && !_usbBitPerfectEnabled) {
+            await configureUsbBitPerfect(false);
+          }
+        }
+      }
       final cfStr = await dao.getSettingStr(SettingKeys.crossfadeDuration);
       engine.crossfadeDuration =
           Duration(seconds: int.tryParse(cfStr ?? '0') ?? 0);
@@ -1081,7 +1205,8 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     if (fromPlaylist.isClosed ||
         isOffline.isClosed ||
         loopMode.isClosed ||
-        isResolving.isClosed) return false;
+        isResolving.isClosed ||
+        usbBitPerfectStatus.isClosed) return false;
     try {
       final _ = engine.state;
       return true;
@@ -1107,6 +1232,11 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     if (loopMode.isClosed)
       loopMode = BehaviorSubject<LoopMode>.seeded(LoopMode.off);
     if (isResolving.isClosed) isResolving = BehaviorSubject<bool>.seeded(false);
+    if (usbBitPerfectStatus.isClosed) {
+      usbBitPerfectStatus = BehaviorSubject<UsbBitPerfectStatus>.seeded(
+        UsbBitPerfectStatus.unsupported,
+      );
+    }
 
     _shouldResumeAfterInterruption = false;
 
@@ -1513,6 +1643,9 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     _queueManager.dispose();
     _relatedSongsManager.dispose();
     await _recentlyPlayedTracker.dispose();
+    if (Platform.isAndroid) {
+      AndroidSpatial.setUsbBitPerfectChangedListener(null);
+    }
 
     DiscordService.clearPresence();
     try {
@@ -1523,6 +1656,9 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     fromPlaylist.add(false);
     isOffline.add(false);
     loopMode.add(LoopMode.off);
+    if (!usbBitPerfectStatus.isClosed) {
+      await usbBitPerfectStatus.close();
+    }
 
     await super.stop();
   }

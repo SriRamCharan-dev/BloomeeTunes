@@ -59,6 +59,7 @@ class PlayerSettings extends StatelessWidget {
             prev.replayGainMode != curr.replayGainMode ||
             prev.replayGainFallback != curr.replayGainFallback ||
             prev.androidAudioOutput != curr.androidAudioOutput ||
+            prev.usbBitPerfect != curr.usbBitPerfect ||
             prev.autoPlay != curr.autoPlay ||
             prev.autoResolveUnavailableTracks !=
                 curr.autoResolveUnavailableTracks ||
@@ -174,10 +175,15 @@ class PlayerSettings extends StatelessWidget {
                       onSelected: (label) async {
                         final level = ReplayGainFallbackLevel.values
                             .firstWhere((l) => l.label == label);
-                        await context
-                            .read<SettingsCubit>()
-                            .setReplayGainFallback(level.key);
-                        await player.configureReplayGainFallback(level);
+                        final cubit = context.read<SettingsCubit>();
+                        await cubit.setReplayGainFallback(level.key);
+                        final current = ReplayGainFallbackLevel.fromStored(
+                          cubit.state.replayGainFallback,
+                        );
+                        await player.configureReplayGainFallback(
+                          current,
+                          persist: false,
+                        );
                       },
                     ),
                   ],
@@ -202,6 +208,22 @@ class PlayerSettings extends StatelessWidget {
                             .setAndroidAudioOutput(backend.key);
                         await player.configureAndroidAudioOutput(backend);
                       },
+                    ),
+                    const SettingDivider(),
+                    UsbBitPerfectControls(
+                      enabled: state.usbBitPerfect,
+                      statusStream: player.usbBitPerfectStatus.stream,
+                      initialStatus: player.usbBitPerfectStatus.value,
+                      onToggle: (v) async {
+                        final cubit = context.read<SettingsCubit>();
+                        await cubit.setUsbBitPerfect(v);
+                        await player.configureUsbBitPerfect(
+                          cubit.state.usbBitPerfect,
+                        );
+                      },
+                      onRefresh: () => player.refreshUsbBitPerfect(
+                        reengageIfEnabled: true,
+                      ),
                     ),
                   ],
                   if (Platform.isAndroid ||
@@ -540,6 +562,94 @@ class _SpatialControlsState extends State<_SpatialControls> {
             ),
           ),
       ]),
+    );
+  }
+}
+
+/// Opt-in Android 14+ USB DAC bit-perfect toggle with live hardware status.
+/// Public so widget tests can verify narrow phone layouts across platforms.
+class UsbBitPerfectControls extends StatelessWidget {
+  final bool enabled;
+  final Stream<UsbBitPerfectStatus> statusStream;
+  final UsbBitPerfectStatus initialStatus;
+  final ValueChanged<bool> onToggle;
+  final VoidCallback onRefresh;
+
+  const UsbBitPerfectControls({
+    super.key,
+    required this.enabled,
+    required this.statusStream,
+    required this.initialStatus,
+    required this.onToggle,
+    required this.onRefresh,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<UsbBitPerfectStatus>(
+      stream: statusStream,
+      initialData: initialStatus,
+      builder: (context, snapshot) {
+        final status = snapshot.data ?? initialStatus;
+        final isEngaged = status.isEngaged;
+        final statusColor = isEngaged
+            ? Default_Theme.accentColor2
+            : Default_Theme.primaryColor2.withValues(alpha: 0.65);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SettingToggleTile(
+              icon: Icons.usb_rounded,
+              title: 'Bit-perfect USB DAC (Android 14+)',
+              subtitle:
+                  'Requests MIXER_BEHAVIOR_BIT_PERFECT on compatible USB DACs. '
+                  'Bypasses in-app EQ, ReplayGain, and crossfade only while active. '
+                  'Android routes bit-perfect only when the audio format matches the DAC.',
+              value: enabled,
+              onChanged: onToggle,
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 12, 12),
+              child: Row(
+                children: [
+                  Icon(
+                    isEngaged
+                        ? Icons.check_circle_outline_rounded
+                        : Icons.info_outline_rounded,
+                    size: 16,
+                    color: statusColor,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      status.statusLabel,
+                      softWrap: true,
+                      style: Default_Theme.secondoryTextStyle.copyWith(
+                        color: statusColor,
+                        fontSize: 12.5,
+                        fontWeight:
+                            isEngaged ? FontWeight.w600 : FontWeight.w400,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.refresh_rounded, size: 20),
+                    color: Default_Theme.primaryColor2.withValues(alpha: 0.7),
+                    tooltip: 'Refresh USB DAC status',
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    padding: EdgeInsets.zero,
+                    onPressed: onRefresh,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

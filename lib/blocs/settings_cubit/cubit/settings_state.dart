@@ -13,6 +13,7 @@ class SettingsState extends Equatable {
   final String replayGainMode;
   final String replayGainFallback;
   final String androidAudioOutput;
+  final bool usbBitPerfect;
   final bool autoDownloadLiked;
   final bool autoDownloadWifiOnly;
   final bool autoBackup;
@@ -53,6 +54,7 @@ class SettingsState extends Equatable {
     required this.replayGainMode,
     required this.replayGainFallback,
     required this.androidAudioOutput,
+    required this.usbBitPerfect,
     required this.autoDownloadLiked,
     required this.autoDownloadWifiOnly,
     required this.autoBackup,
@@ -90,6 +92,7 @@ class SettingsState extends Equatable {
     String? replayGainMode,
     String? replayGainFallback,
     String? androidAudioOutput,
+    bool? usbBitPerfect,
     bool? autoDownloadLiked,
     bool? autoDownloadWifiOnly,
     bool? autoBackup,
@@ -126,6 +129,7 @@ class SettingsState extends Equatable {
       replayGainMode: replayGainMode ?? this.replayGainMode,
       replayGainFallback: replayGainFallback ?? this.replayGainFallback,
       androidAudioOutput: androidAudioOutput ?? this.androidAudioOutput,
+      usbBitPerfect: usbBitPerfect ?? this.usbBitPerfect,
       autoDownloadLiked: autoDownloadLiked ?? this.autoDownloadLiked,
       autoDownloadWifiOnly: autoDownloadWifiOnly ?? this.autoDownloadWifiOnly,
       autoBackup: autoBackup ?? this.autoBackup,
@@ -172,6 +176,7 @@ class SettingsState extends Equatable {
         replayGainMode,
         replayGainFallback,
         androidAudioOutput,
+        usbBitPerfect,
         autoDownloadLiked,
         autoDownloadWifiOnly,
         autoBackup,
@@ -212,6 +217,7 @@ class SettingsInitial extends SettingsState {
           replayGainMode: ReplayGainValues.off,
           replayGainFallback: ReplayGainFallbackValues.off,
           androidAudioOutput: AndroidAudioOutputValues.audioTrack,
+          usbBitPerfect: false,
           autoDownloadLiked: false,
           autoDownloadWifiOnly: true,
           autoBackup: true,

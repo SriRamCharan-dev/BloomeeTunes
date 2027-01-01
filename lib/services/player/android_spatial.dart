@@ -54,16 +54,31 @@ class AudioRouteInfo {
     };
   }
 
+  static const int _maxNameLength = 128;
+  static final _oscEscapePattern = RegExp(r'\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)');
   static final _ansiEscapePattern = RegExp(r'\x1B\[[0-?]*[ -/]*[@-~]');
-  static final _controlCharPattern = RegExp(r'[\x00-\x1F\x7F]+');
+  static final _invisibleFormatPattern =
+      RegExp(r'[\u200B-\u200F\u202A-\u202E\u2066-\u2069]+');
+  static final _controlCharPattern = RegExp(r'[\x00-\x1F\x7F-\x9F]+');
   static final _whitespaceRunPattern = RegExp(r'\s+');
 
   static String? _sanitizeName(String raw) {
-    final cleaned = raw
+    var cleaned = raw
+        .replaceAll(_oscEscapePattern, '')
         .replaceAll(_ansiEscapePattern, '')
+        .replaceAll(_invisibleFormatPattern, '')
         .replaceAll(_controlCharPattern, ' ')
         .replaceAll(_whitespaceRunPattern, ' ')
         .trim();
+    if (cleaned.isEmpty) return null;
+    if (cleaned.length > _maxNameLength) {
+      var end = _maxNameLength;
+      final last = cleaned.codeUnitAt(end - 1);
+      if (last >= 0xD800 && last <= 0xDBFF) {
+        end -= 1;
+      }
+      cleaned = cleaned.substring(0, end).trim();
+    }
     return cleaned.isNotEmpty ? cleaned : null;
   }
 
@@ -75,6 +90,188 @@ class AudioRouteInfo {
     final name = rawName is String ? _sanitizeName(rawName) : null;
     return AudioRouteInfo(kind: kind, name: name);
   }
+}
+
+/// Honest snapshot of Android 14+ (API 34) USB bit-perfect mixer capability
+/// and active state. Never claims bit-perfect delivery unless Android reports
+/// `MIXER_BEHAVIOR_BIT_PERFECT` active on a connected USB output device.
+@immutable
+class UsbBitPerfectStatus {
+  final bool apiSupported;
+  final bool deviceConnected;
+  final bool supported;
+  final bool active;
+  final int? deviceId;
+  final String? deviceName;
+  final int? sampleRate;
+  final String? encoding;
+  final List<int> supportedSampleRates;
+  final List<String> supportedEncodings;
+  final String? reason;
+
+  const UsbBitPerfectStatus({
+    this.apiSupported = false,
+    this.deviceConnected = false,
+    this.supported = false,
+    this.active = false,
+    this.deviceId,
+    this.deviceName,
+    this.sampleRate,
+    this.encoding,
+    this.supportedSampleRates = const [],
+    this.supportedEncodings = const [],
+    this.reason,
+  });
+
+  static const unsupported = UsbBitPerfectStatus();
+
+  bool get isEngaged => apiSupported && deviceConnected && supported && active;
+
+  static String? _formatSampleRate(int? hz) {
+    if (hz == null || hz <= 0) return null;
+    if (hz % 1000 == 0) return '${hz ~/ 1000} kHz';
+    final khz = hz / 1000.0;
+    final formatted = khz == khz.roundToDouble()
+        ? khz.toStringAsFixed(0)
+        : khz.toStringAsFixed(1);
+    return '$formatted kHz';
+  }
+
+  static String? _formatEncoding(String? key) => switch (key) {
+        'pcm_16bit' => '16-bit PCM',
+        'pcm_24bit_packed' => '24-bit PCM',
+        'pcm_32bit' => '32-bit PCM',
+        'pcm_float' => '32-bit float',
+        _ => null,
+      };
+
+  String get statusLabel {
+    if (!apiSupported) return 'Requires Android 14 (API 34) or newer';
+    if (reason == 'permission_denied') {
+      return 'Audio mixer permission unavailable';
+    }
+    if (!deviceConnected) return 'No bit-perfect USB DAC detected';
+    if (!supported) {
+      return reason == 'query_failed'
+          ? 'Could not query USB DAC mixer modes'
+          : "Not supported by this device's audio HAL";
+    }
+    if (isEngaged) {
+      final rate = _formatSampleRate(sampleRate);
+      final enc = _formatEncoding(encoding);
+      final name = deviceName != null && deviceName!.isNotEmpty
+          ? ' · $deviceName'
+          : '';
+      if (rate != null && enc != null) {
+        return 'Active at $rate ($enc)$name';
+      }
+      if (rate != null) return 'Active at $rate$name';
+      return 'Bit-perfect mixer active$name';
+    }
+    if (reason == 'set_failed') return 'USB DAC refused bit-perfect mode';
+    if (reason == 'query_failed') return 'Could not query USB DAC mixer modes';
+    return deviceName != null && deviceName!.isNotEmpty
+        ? 'USB DAC ready ($deviceName) · Bit-perfect off'
+        : 'USB DAC ready · Bit-perfect off';
+  }
+
+  static UsbBitPerfectStatus fromMap(Map<Object?, Object?>? map) {
+    if (map == null) return UsbBitPerfectStatus.unsupported;
+    final apiSupported = map['apiSupported'] == true;
+    final deviceConnected = map['deviceConnected'] == true;
+    final supported = apiSupported && deviceConnected && map['supported'] == true;
+    final active = supported && map['active'] == true;
+
+    final rawDeviceId = map['deviceId'];
+    final deviceId = rawDeviceId is int ? rawDeviceId : null;
+
+    final rawDeviceName = map['deviceName'];
+    final deviceName = rawDeviceName is String
+        ? AudioRouteInfo._sanitizeName(rawDeviceName)
+        : null;
+
+    final rawSampleRate = map['sampleRate'];
+    final sampleRate =
+        rawSampleRate is int && rawSampleRate > 0 ? rawSampleRate : null;
+
+    final rawEncoding = map['encoding'];
+    final encoding = rawEncoding is String
+        ? AudioRouteInfo._sanitizeName(rawEncoding.toLowerCase())
+        : null;
+
+    final rawRates = map['supportedSampleRates'];
+    final rates = <int>{};
+    if (rawRates is List<Object?>) {
+      for (final item in rawRates) {
+        if (item is int && item > 0) rates.add(item);
+      }
+    }
+    final sortedRates = rates.toList()..sort();
+
+    final rawEncodings = map['supportedEncodings'];
+    final encodings = <String>{};
+    if (rawEncodings is List<Object?>) {
+      for (final item in rawEncodings) {
+        if (item is String) {
+          final clean = AudioRouteInfo._sanitizeName(item.toLowerCase());
+          if (clean != null) encodings.add(clean);
+        }
+      }
+    }
+
+    final rawReason = map['reason'];
+    final reason = rawReason is String
+        ? AudioRouteInfo._sanitizeName(rawReason.toLowerCase())
+        : null;
+
+    return UsbBitPerfectStatus(
+      apiSupported: apiSupported,
+      deviceConnected: deviceConnected,
+      supported: supported,
+      active: active,
+      deviceId: deviceId,
+      deviceName: deviceName,
+      sampleRate: active ? sampleRate : null,
+      encoding: active ? encoding : null,
+      supportedSampleRates:
+          supported ? List<int>.unmodifiable(sortedRates) : const [],
+      supportedEncodings: supported
+          ? List<String>.unmodifiable(encodings.toList())
+          : const [],
+      reason: reason,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UsbBitPerfectStatus &&
+          other.apiSupported == apiSupported &&
+          other.deviceConnected == deviceConnected &&
+          other.supported == supported &&
+          other.active == active &&
+          other.deviceId == deviceId &&
+          other.deviceName == deviceName &&
+          other.sampleRate == sampleRate &&
+          other.encoding == encoding &&
+          listEquals(other.supportedSampleRates, supportedSampleRates) &&
+          listEquals(other.supportedEncodings, supportedEncodings) &&
+          other.reason == reason;
+
+  @override
+  int get hashCode => Object.hash(
+        apiSupported,
+        deviceConnected,
+        supported,
+        active,
+        deviceId,
+        deviceName,
+        sampleRate,
+        encoding,
+        Object.hashAll(supportedSampleRates),
+        Object.hashAll(supportedEncodings),
+        reason,
+      );
 }
 
 class AndroidSpatial {
@@ -115,5 +312,64 @@ class AndroidSpatial {
     } on TypeError {
       return AudioRouteInfo.unknown;
     }
+  }
+
+  static Future<UsbBitPerfectStatus> usbBitPerfectStatus() async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('usbBitPerfectStatus');
+      if (raw is! Map<Object?, Object?>) return UsbBitPerfectStatus.unsupported;
+      return UsbBitPerfectStatus.fromMap(raw);
+    } on PlatformException {
+      return UsbBitPerfectStatus.unsupported;
+    } on MissingPluginException {
+      return UsbBitPerfectStatus.unsupported;
+    } on FormatException {
+      return UsbBitPerfectStatus.unsupported;
+    } on TypeError {
+      return UsbBitPerfectStatus.unsupported;
+    }
+  }
+
+  static Future<UsbBitPerfectStatus> setUsbBitPerfect({
+    required bool enabled,
+    int? sampleRate,
+    String? encoding,
+  }) async {
+    try {
+      final args = <String, Object?>{
+        'enabled': enabled,
+        if (sampleRate != null && sampleRate > 0) 'sampleRate': sampleRate,
+        if (encoding != null && encoding.trim().isNotEmpty)
+          'encoding': encoding.trim().toLowerCase(),
+      };
+      final raw = await _channel.invokeMethod<Object?>('setUsbBitPerfect', args);
+      if (raw is! Map<Object?, Object?>) return UsbBitPerfectStatus.unsupported;
+      return UsbBitPerfectStatus.fromMap(raw);
+    } on PlatformException {
+      return UsbBitPerfectStatus.unsupported;
+    } on MissingPluginException {
+      return UsbBitPerfectStatus.unsupported;
+    } on FormatException {
+      return UsbBitPerfectStatus.unsupported;
+    } on TypeError {
+      return UsbBitPerfectStatus.unsupported;
+    }
+  }
+
+  static void setUsbBitPerfectChangedListener(
+    void Function(UsbBitPerfectStatus status)? listener,
+  ) {
+    if (listener == null) {
+      _channel.setMethodCallHandler(null);
+      return;
+    }
+    _channel.setMethodCallHandler((call) async {
+      if (call.method != 'usbBitPerfectChanged') return;
+      final raw = call.arguments;
+      if (raw is! Map<Object?, Object?> || raw['apiSupported'] is! bool) {
+        return;
+      }
+      listener(UsbBitPerfectStatus.fromMap(raw));
+    });
   }
 }

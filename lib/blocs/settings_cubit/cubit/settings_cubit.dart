@@ -17,6 +17,8 @@ class SettingsCubit extends Cubit<SettingsState> {
   final BackupRepository _backupRepository;
   int _replayGainFallbackSeq = 0;
   Future<void> _replayGainFallbackWrite = Future<void>.value();
+  int _usbBitPerfectSeq = 0;
+  Future<void> _usbBitPerfectWrite = Future<void>.value();
 
   SettingsCubit(this._settingsRepo,
       {required BackupRepository backupRepository})
@@ -214,6 +216,11 @@ class SettingsCubit extends Cubit<SettingsState> {
             defaultValue: ReplayGainFallbackValues.off),
         SettingKeys.replayGainFallback,
       ),
+      // [33] usbBitPerfect
+      _readSetting(
+        () => _settingsRepo.getSettingBool(SettingKeys.usbBitPerfect),
+        SettingKeys.usbBitPerfect,
+      ),
     ]);
 
     // Normalize stream quality labels.
@@ -340,6 +347,7 @@ class SettingsCubit extends Cubit<SettingsState> {
       replayGainMode: replayGainMode,
       replayGainFallback: replayGainFallback,
       androidAudioOutput: androidAudioOutput,
+      usbBitPerfect: (results[33] as bool?) ?? false,
       autoDownloadLiked: (results[28] as bool?) ?? false,
       autoDownloadWifiOnly: (results[29] as bool?) ?? true,
       autoBackup: (results[10] as bool?) ?? false,
@@ -562,6 +570,34 @@ class SettingsCubit extends Cubit<SettingsState> {
       normalized,
     );
     emit(state.copyWith(androidAudioOutput: normalized));
+  }
+
+  Future<void> setUsbBitPerfect(bool v) {
+    final seq = ++_usbBitPerfectSeq;
+    final prev = _usbBitPerfectWrite;
+    final completer = Completer<void>();
+
+    _usbBitPerfectWrite = prev.catchError((_) {}).then((_) async {
+      if (seq != _usbBitPerfectSeq || isClosed) {
+        completer.complete();
+        return;
+      }
+      try {
+        await _settingsRepo.putSettingBool(SettingKeys.usbBitPerfect, v);
+        if (seq == _usbBitPerfectSeq && !isClosed) {
+          emit(state.copyWith(usbBitPerfect: v));
+        }
+        completer.complete();
+      } catch (e, st) {
+        if (seq == _usbBitPerfectSeq && !isClosed) {
+          completer.completeError(e, st);
+        } else {
+          completer.complete();
+        }
+      }
+    });
+
+    return completer.future;
   }
 
   Future<void> setAutoDownloadLiked(bool v) async {

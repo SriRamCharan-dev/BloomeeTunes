@@ -131,6 +131,15 @@ class VolumeFader {
   void dispose() => cancel();
 }
 
+bool shouldBypassAudioProcessing({
+  required SpatialMode spatialMode,
+  required bool playerInPassthrough,
+  required bool usbBitPerfectActive,
+}) =>
+    spatialMode == SpatialMode.hdmi ||
+    playerInPassthrough ||
+    usbBitPerfectActive;
+
 class PlayerEngine {
   static const double _eqMinGainDb = -15.0;
   static const double _eqMaxGainDb = 15.0;
@@ -154,6 +163,7 @@ class PlayerEngine {
   ReplayGainMode _replayGainMode = ReplayGainMode.off;
   ReplayGainFallbackLevel _replayGainFallback = ReplayGainFallbackLevel.off;
   AndroidAudioOutput _androidAudioOutput = AndroidAudioOutput.audioTrack;
+  bool _usbBitPerfectActive = false;
   final bool _useFilterLimiter;
   bool _filterLimiterUnavailable = false;
   bool _floatFormatUnavailable = false;
@@ -163,22 +173,29 @@ class PlayerEngine {
   final Map<Player, ({int? bits, int? rate})> _playerSourceHints = {};
   final Map<Player, int> _appliedSpatialRate = {};
   final Map<Player, double> _lastAppliedPreampDb = {};
-  bool get bypassMixer =>
-      spatialMode == SpatialMode.hdmi || _passthrough.contains(_active);
+  bool get usbBitPerfectActive => _usbBitPerfectActive;
+  bool get bypassMixer => shouldBypassAudioProcessing(
+        spatialMode: spatialMode,
+        playerInPassthrough: _passthrough.contains(_active),
+        usbBitPerfectActive: _usbBitPerfectActive,
+      );
+  bool _bypassesProcessing(Player player) =>
+      _passthrough.contains(player) || _usbBitPerfectActive;
   ReplayGainMode get replayGainMode => _replayGainMode;
   ReplayGainFallbackLevel get replayGainFallback => _replayGainFallback;
   AndroidAudioOutput get androidAudioOutput => _androidAudioOutput;
   bool get usesFilterLimiter => _useFilterLimiter && !_filterLimiterUnavailable;
-  double get eqPreampDb => _eqEnabled ? computeAutoPreampDb(_eqBandGains()) : 0.0;
+  double get eqPreampDb =>
+      (_eqEnabled && !_usbBitPerfectActive) ? computeAutoPreampDb(_eqBandGains()) : 0.0;
 
   List<double> _eqBandGains() =>
       _eqBands.map((b) => b.gain).toList(growable: false);
 
   bool _usingFilterPreampFor(Player player) =>
-      usesFilterLimiter && !_passthrough.contains(player);
+      usesFilterLimiter && !_bypassesProcessing(player);
 
   double _preampDbFor(Player player) =>
-      (_eqEnabled && !_usingFilterPreampFor(player) && !_passthrough.contains(player))
+      (_eqEnabled && !_usingFilterPreampFor(player) && !_bypassesProcessing(player))
           ? computeAutoPreampDb(_eqBandGains())
           : 0.0;
 
@@ -287,6 +304,7 @@ class PlayerEngine {
       }
       final nativeRate = info?.sampleRate;
       if (nativeRate != null &&
+          !_usbBitPerfectActive &&
           (spatialMode == SpatialMode.headphones ||
               spatialMode == SpatialMode.surround) &&
           _appliedSpatialRate[player] != nativeRate) {
@@ -344,9 +362,25 @@ class PlayerEngine {
 
   final Map<Player, Future<void>> _replayGainChains = {};
   final Map<Player, int> _replayGainEpochs = {};
+  final Map<Player, Future<void>> _eqChains = {};
+  final Map<Player, int> _eqEpochs = {};
+  Future<void>? _usbBitPerfectChain;
+  int _usbBitPerfectEpoch = 0;
 
   int _nextReplayGainEpoch(Player player) =>
       _replayGainEpochs[player] = (_replayGainEpochs[player] ?? 0) + 1;
+
+  int _nextEqEpoch(Player player) =>
+      _eqEpochs[player] = (_eqEpochs[player] ?? 0) + 1;
+
+  void _cancelFadeTimers() {
+    _oldPlayerFader.cancel();
+    _newPlayerFader.cancel();
+    _fadeCleanupTimer?.cancel();
+    _fadeCleanupTimer = null;
+    _fadeOutCleanupTimer?.cancel();
+    _fadeOutCleanupTimer = null;
+  }
 
   Future<void> setReplayGainMode(ReplayGainMode mode) async {
     if (_disposed) return;
@@ -378,6 +412,102 @@ class PlayerEngine {
       _applyAndroidAudioOutput(_playerA),
       _applyAndroidAudioOutput(_playerB),
     ]);
+  }
+
+  /// Engages or disengages DSP bypass when Android reports
+  /// `MIXER_BEHAVIOR_BIT_PERFECT` active on a USB DAC. Preserves saved EQ,
+  /// ReplayGain, crossfade, and Android audio backend preferences so
+  /// disconnecting or disabling immediately restores them.
+  Future<void> setUsbBitPerfectActive(bool active) {
+    if (_disposed) return Future<void>.value();
+    if (_usbBitPerfectActive == active) {
+      return _usbBitPerfectChain ?? Future<void>.value();
+    }
+    _usbBitPerfectActive = active;
+    final epoch = ++_usbBitPerfectEpoch;
+    // Immediately invalidate any in-flight per-player ReplayGain/EQ calls so
+    // resuming awaits cannot overwrite the newer bypass state or emit stale
+    // preamp/volume updates.
+    _nextReplayGainEpoch(_playerA);
+    _nextReplayGainEpoch(_playerB);
+    _nextEqEpoch(_playerA);
+    _nextEqEpoch(_playerB);
+
+    var cancelledTransition = false;
+    if (active && _isTransitioning) {
+      _cancelFadeTimers();
+      _isTransitioning = false;
+      _crossfadeTriggered = false;
+      _switchingTrack = false;
+      ++_generation;
+      cancelledTransition = true;
+    }
+
+    final previous = _usbBitPerfectChain ?? Future<void>.value();
+    bool isCurrent() => !_disposed && _usbBitPerfectEpoch == epoch;
+
+    final next = previous.catchError((_) {}).then((_) async {
+      if (!isCurrent()) return;
+      await _nativeConfiguration;
+      if (!isCurrent()) return;
+      if (_usbBitPerfectActive && _isTransitioning) {
+        _cancelFadeTimers();
+        _isTransitioning = false;
+        _crossfadeTriggered = false;
+        _switchingTrack = false;
+        ++_generation;
+        cancelledTransition = true;
+      }
+      if (Platform.isAndroid) {
+        if (_usbBitPerfectActive) {
+          for (final player in [_playerA, _playerB]) {
+            if (!isCurrent()) return;
+            if (_passthrough.contains(player)) continue;
+            final native = player.platform;
+            if (native is! NativePlayer) continue;
+            if (_multichannel.contains(player)) {
+              try {
+                await native.setProperty('audio-channels', 'auto-safe');
+                _multichannel.remove(player);
+              } catch (e) {
+                log('Could not reset audio channels for USB bit-perfect: $e',
+                    name: 'PlayerEngine');
+              }
+            }
+            if (!isCurrent()) return;
+            await _applyAndroidAudioOutput(player);
+          }
+        } else {
+          await Future.wait([
+            _applyAndroidAudioOutput(_playerA),
+            _applyAndroidAudioOutput(_playerB),
+          ]);
+        }
+      }
+      if (!isCurrent()) return;
+      await Future.wait([
+        _applyReplayGain(_playerA),
+        _applyReplayGain(_playerB),
+      ]);
+      if (!isCurrent()) return;
+      await _applyEqualizer();
+      if (!isCurrent()) return;
+      if (_usbBitPerfectActive) {
+        await clearPreload();
+        if (cancelledTransition && isCurrent()) {
+          await Future.wait([
+            _setNativeVolume(_active, _userVolume).catchError((_) {}),
+            _setNativeVolume(_standby, _userVolume).catchError((_) {}),
+          ]);
+        }
+      }
+    });
+    _usbBitPerfectChain = next;
+    return next.whenComplete(() {
+      if (identical(_usbBitPerfectChain, next)) {
+        _usbBitPerfectChain = null;
+      }
+    });
   }
 
   final Map<Player, StreamBufferProfile> _bufferProfiles = {};
@@ -415,7 +545,12 @@ class PlayerEngine {
       return;
     }
     try {
-      await native.setProperty('ao', _androidAudioOutput.mpvValue);
+      await native.setProperty(
+        'ao',
+        _usbBitPerfectActive
+            ? AndroidAudioOutput.audioTrack.mpvValue
+            : _androidAudioOutput.mpvValue,
+      );
     } catch (e) {
       log('Could not set Android audio output: $e', name: 'PlayerEngine');
     }
@@ -431,7 +566,7 @@ class PlayerEngine {
     final next = previous.catchError((_) {}).then((_) async {
       if (!isCurrent()) return;
       try {
-        if (_passthrough.contains(player) ||
+        if (_bypassesProcessing(player) ||
             _replayGainMode == ReplayGainMode.off) {
           await native.setProperty('replaygain', 'no');
           if (!isCurrent()) return;
@@ -472,13 +607,18 @@ class PlayerEngine {
       await native.setProperty('audio-exclusive', 'no');
       _passthrough.remove(player);
       _nextReplayGainEpoch(player);
+      _nextEqEpoch(player);
     }
 
     if (_passthrough.contains(player)) await reset();
     if (_multichannel.contains(player)) {
       await native.setProperty(
         'ao',
-        Platform.isAndroid ? _androidAudioOutput.mpvValue : 'auto',
+        Platform.isAndroid
+            ? (_usbBitPerfectActive
+                ? AndroidAudioOutput.audioTrack.mpvValue
+                : _androidAudioOutput.mpvValue)
+            : 'auto',
       );
       await native.setProperty('audio-channels', 'auto-safe');
       _multichannel.remove(player);
@@ -486,6 +626,7 @@ class PlayerEngine {
     if (spatialMode == SpatialMode.hdmi && atmos) {
       _passthrough.add(player);
       _nextReplayGainEpoch(player);
+      _nextEqEpoch(player);
       try {
         await native.setProperty('af', '');
         await native.setProperty('audio-exclusive', 'yes');
@@ -501,6 +642,7 @@ class PlayerEngine {
         await reset();
       }
     } else if (spatialMode == SpatialMode.android &&
+        !_usbBitPerfectActive &&
         (await AndroidSpatial.status()).ready &&
         !_disposed) {
       try {
@@ -1403,7 +1545,12 @@ class PlayerEngine {
       if (!current()) return false;
       await target.open(Media(uri.toString(), httpHeaders: httpHeaders),
           play: false);
-      if (!current()) return false;
+      if (!current()) {
+        if (!_disposed && bypassMixer && identical(target, _standby)) {
+          await _stopPlayer(target);
+        }
+        return false;
+      }
       _preloadedNextUri = uri;
       _preloadedNextHeaders = httpHeaders;
       _standbyPreloaded = true;
@@ -1532,118 +1679,166 @@ class PlayerEngine {
   }
 
   Future<void> _applyEqualizerToPlayer(Player player,
-      {int? sampleRateOverride}) async {
-    if (_disposed) return;
-    try {
-      if (_passthrough.contains(player)) return;
-      final gains = _eqBandGains();
-      final hasActiveBand = gains.any((g) => g.abs() >= 0.05);
-      final nativeRate = sampleRateOverride ??
-          (identical(player, _active)
-              ? _sourceInfoSubject.value?.sampleRate
-              : null) ??
-          _playerSourceHints[player]?.rate;
-      final effect = spatialMode.filter(headRadius, sampleRate: nativeRate);
-      final platform = player.platform;
-      if (platform is NativePlayer) {
-        String buildEq({required bool limiter, required bool floatFormat}) =>
-            _eqEnabled
-                ? buildEqualizerFilterChain(
-                    gains: gains,
-                    includeFilterLimiter: limiter,
-                    includeFloatFormat: floatFormat,
-                  )
-                : '';
-        String join(String eq, String fx) =>
-            [eq, fx].where((part) => part.isNotEmpty).join(',');
+      {int? sampleRateOverride}) {
+    if (_disposed) return Future<void>.value();
+    final epoch = _nextEqEpoch(player);
+    final previous = _eqChains[player] ?? Future<void>.value();
+    bool isCurrent() => !_disposed && _eqEpochs[player] == epoch;
 
-        final initialLimiter = usesFilterLimiter;
-        final initialFloat = !_floatFormatUnavailable;
-        final eq = buildEq(limiter: initialLimiter, floatFormat: initialFloat);
-        var applied = false;
-        try {
-          await platform.setProperty('af', join(eq, effect));
-          applied = true;
-        } catch (firstError) {
-          // 1. Keep EQ + limiter intact if only the spatial graph failed.
-          if (effect.isNotEmpty) {
-            try {
-              await platform.setProperty('af', eq);
-              log('Spatial filter unavailable: $firstError',
-                  name: 'PlayerEngine');
-              applied = true;
-            } catch (_) {}
+    final next = previous.catchError((_) {}).then((_) async {
+      if (!isCurrent()) return;
+      try {
+        if (_passthrough.contains(player)) return;
+        final platform = player.platform;
+        if (_usbBitPerfectActive) {
+          if (platform is NativePlayer) {
+            await platform.setProperty('af', '');
+            if (!isCurrent()) return;
+            _appliedSpatialRate.remove(player);
           }
+          if (!isCurrent()) return;
+          _eqPreampDbSubject.add(0.0);
+          if (!_isTransitioning &&
+              (_lastAppliedPreampDb[player] ?? 0.0) != 0.0) {
+            await _setNativeVolume(player, _userVolume);
+          }
+          return;
+        }
+        final gains = _eqBandGains();
+        final hasActiveBand = gains.any((g) => g.abs() >= 0.05);
+        final nativeRate = sampleRateOverride ??
+            (identical(player, _active)
+                ? _sourceInfoSubject.value?.sampleRate
+                : null) ??
+            _playerSourceHints[player]?.rate;
+        final effect = spatialMode.filter(headRadius, sampleRate: nativeRate);
+        if (platform is NativePlayer) {
+          String buildEq({required bool limiter, required bool floatFormat}) =>
+              _eqEnabled
+                  ? buildEqualizerFilterChain(
+                      gains: gains,
+                      includeFilterLimiter: limiter,
+                      includeFloatFormat: floatFormat,
+                    )
+                  : '';
+          String join(String eq, String fx) =>
+              [eq, fx].where((part) => part.isNotEmpty).join(',');
 
-          // 2. Retry without format=format=floatp / aformat before dropping limiter.
-          if (!applied && _eqEnabled && initialFloat && hasActiveBand) {
-            final eqNoFloat =
-                buildEq(limiter: initialLimiter, floatFormat: false);
-            try {
-              await platform.setProperty('af', join(eqNoFloat, effect));
-              _floatFormatUnavailable = true;
-              applied = true;
-            } catch (noFloatError) {
-              if (effect.isNotEmpty) {
-                try {
-                  await platform.setProperty('af', eqNoFloat);
-                  _floatFormatUnavailable = true;
-                  log('Spatial filter unavailable: $noFloatError',
-                      name: 'PlayerEngine');
-                  applied = true;
-                } catch (_) {}
+          final initialLimiter = usesFilterLimiter;
+          final initialFloat = !_floatFormatUnavailable;
+          final eq =
+              buildEq(limiter: initialLimiter, floatFormat: initialFloat);
+          var applied = false;
+          try {
+            await platform.setProperty('af', join(eq, effect));
+            if (!isCurrent()) return;
+            applied = true;
+          } catch (firstError) {
+            if (!isCurrent()) return;
+            // 1. Keep EQ + limiter intact if only the spatial graph failed.
+            if (effect.isNotEmpty) {
+              try {
+                await platform.setProperty('af', eq);
+                if (!isCurrent()) return;
+                log('Spatial filter unavailable: $firstError',
+                    name: 'PlayerEngine');
+                applied = true;
+              } catch (_) {
+                if (!isCurrent()) return;
               }
             }
-          }
 
-          // 3. Only disable filter limiter/volume when stripping them succeeds.
-          if (!applied && initialLimiter && _eqEnabled) {
-            final floatAttempts =
-                !_floatFormatUnavailable && hasActiveBand
-                    ? [true, false]
-                    : [false];
-            for (final useFloat in floatAttempts) {
-              final eqNoLimiter =
-                  buildEq(limiter: false, floatFormat: useFloat);
+            // 2. Retry without format=format=floatp / aformat before dropping limiter.
+            if (!applied && _eqEnabled && initialFloat && hasActiveBand) {
+              final eqNoFloat =
+                  buildEq(limiter: initialLimiter, floatFormat: false);
               try {
-                await platform.setProperty('af', join(eqNoLimiter, effect));
-                _filterLimiterUnavailable = true;
-                if (!useFloat && hasActiveBand) _floatFormatUnavailable = true;
+                await platform.setProperty('af', join(eqNoFloat, effect));
+                if (!isCurrent()) return;
+                _floatFormatUnavailable = true;
                 applied = true;
-                break;
-              } catch (limiterFallbackError) {
+              } catch (noFloatError) {
+                if (!isCurrent()) return;
                 if (effect.isNotEmpty) {
                   try {
-                    await platform.setProperty('af', eqNoLimiter);
-                    _filterLimiterUnavailable = true;
-                    if (!useFloat && hasActiveBand) {
-                      _floatFormatUnavailable = true;
-                    }
-                    log('Spatial filter unavailable: $limiterFallbackError',
+                    await platform.setProperty('af', eqNoFloat);
+                    if (!isCurrent()) return;
+                    _floatFormatUnavailable = true;
+                    log('Spatial filter unavailable: $noFloatError',
                         name: 'PlayerEngine');
                     applied = true;
-                    break;
-                  } catch (_) {}
+                  } catch (_) {
+                    if (!isCurrent()) return;
+                  }
                 }
               }
             }
-          }
 
-          if (!applied) rethrow;
+            // 3. Only disable filter limiter/volume when stripping them succeeds.
+            if (!applied && initialLimiter && _eqEnabled) {
+              final floatAttempts =
+                  !_floatFormatUnavailable && hasActiveBand
+                      ? [true, false]
+                      : [false];
+              for (final useFloat in floatAttempts) {
+                if (!isCurrent()) return;
+                final eqNoLimiter =
+                    buildEq(limiter: false, floatFormat: useFloat);
+                try {
+                  await platform.setProperty('af', join(eqNoLimiter, effect));
+                  if (!isCurrent()) return;
+                  _filterLimiterUnavailable = true;
+                  if (!useFloat && hasActiveBand) {
+                    _floatFormatUnavailable = true;
+                  }
+                  applied = true;
+                  break;
+                } catch (limiterFallbackError) {
+                  if (!isCurrent()) return;
+                  if (effect.isNotEmpty) {
+                    try {
+                      await platform.setProperty('af', eqNoLimiter);
+                      if (!isCurrent()) return;
+                      _filterLimiterUnavailable = true;
+                      if (!useFloat && hasActiveBand) {
+                        _floatFormatUnavailable = true;
+                      }
+                      log('Spatial filter unavailable: $limiterFallbackError',
+                          name: 'PlayerEngine');
+                      applied = true;
+                      break;
+                    } catch (_) {
+                      if (!isCurrent()) return;
+                    }
+                  }
+                }
+              }
+            }
+
+            if (!isCurrent()) return;
+            if (!applied) rethrow;
+          }
+          if (!isCurrent()) return;
+          if (nativeRate != null) {
+            _appliedSpatialRate[player] = nativeRate;
+          }
         }
-        if (nativeRate != null) {
-          _appliedSpatialRate[player] = nativeRate;
+        if (!isCurrent() || _usbBitPerfectActive) return;
+        final desiredPreamp = _preampDbFor(player);
+        _eqPreampDbSubject.add(eqPreampDb);
+        if (!_isTransitioning && _lastAppliedPreampDb[player] != desiredPreamp) {
+          await _setNativeVolume(player, _userVolume);
         }
+      } catch (e) {
+        log('Equalizer apply to player error: $e', name: 'PlayerEngine');
       }
-      if (_disposed) return;
-      final desiredPreamp = _preampDbFor(player);
-      _eqPreampDbSubject.add(eqPreampDb);
-      if (!_isTransitioning && _lastAppliedPreampDb[player] != desiredPreamp) {
-        await _setNativeVolume(player, _userVolume);
+    });
+    _eqChains[player] = next;
+    return next.whenComplete(() {
+      if (identical(_eqChains[player], next)) {
+        _eqChains.remove(player);
       }
-    } catch (e) {
-      log('Equalizer apply to player error: $e', name: 'PlayerEngine');
-    }
+    });
   }
 
   Future<void> dispose() async {
