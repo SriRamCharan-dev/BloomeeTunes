@@ -19,6 +19,7 @@ class BackupSettingsPolicy {
     SettingKeys.usbBitPerfect,
     SettingKeys.autoGapless,
     SettingKeys.desktopAudioExclusive,
+    SettingKeys.preferHighestBitrateWifi,
   };
   static const stringKeys = {
     SettingKeys.strmQuality,

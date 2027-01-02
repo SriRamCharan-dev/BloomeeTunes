@@ -18,6 +18,7 @@ import 'package:Bloomee/services/db/dao/settings_dao.dart';
 import 'package:Bloomee/services/player/media_resolver_service.dart';
 import 'package:Bloomee/services/player/player_engine.dart';
 import 'package:Bloomee/services/player/player_error_handler.dart';
+import 'package:Bloomee/services/player/stream_quality_selector.dart';
 import 'package:Bloomee/services/player/queue_manager.dart';
 import 'package:Bloomee/services/player/related_songs_manager.dart';
 import 'package:Bloomee/services/player/buds_auto_switch.dart';
@@ -103,6 +104,15 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   ResolvedMediaSource? _standbySource;
   bool _renewedStandby = false;
   StreamSubscription<List<ConnectivityResult>>? _networkSub;
+  NetworkRouteType _networkRoute = NetworkRouteType.other;
+  bool _isOnline = true;
+  bool get _isMobileData => _networkRoute == NetworkRouteType.mobile;
+  String? _deferredPreloadForTrackId;
+  int _preloadCheckSeq = 0;
+  String? _healthTrackId;
+  bool _currentTrackHadNetworkError = false;
+  bool _currentTrackHealthRecorded = false;
+  final HealthyPlayAccumulator _healthyPlay = HealthyPlayAccumulator();
   bool _needsReload = false;
   int _intent = 0;
 
@@ -312,7 +322,9 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   // ─── Engine Settings Restore ───────────────────────────────────────────────
 
   Future<void> refreshAudioSource() async {
+    _resolver.resetAdaptiveQuality();
     _resolver.invalidate();
+    _deferredPreloadForTrackId = null;
     _preResolveOp?.cancel();
     _clearPreloadedMarker();
     await engine.clearPreload();
@@ -322,6 +334,18 @@ class BloomeeMusicPlayer extends BaseAudioHandler
         engine.state != EngineState.idle) {
       _preResolveNextTrack();
     }
+  }
+
+  /// Applies the opt-in Wi-Fi cross-plugin highest-bitrate routing preference
+  /// without writing Isar by default (SettingsCubit is the single writer).
+  Future<void> configurePreferHighestBitrateWifi(
+    bool enabled, {
+    bool persist = false,
+  }) async {
+    _resolver.setPreferHighestBitrateWifi(enabled);
+    if (!persist) return;
+    final dao = SettingsDAO(DBProvider.db);
+    await dao.putSettingBool(SettingKeys.preferHighestBitrateWifi, enabled);
   }
 
   Future<void> configureSpatial(SpatialMode mode, int radius) async {
@@ -552,6 +576,10 @@ class BloomeeMusicPlayer extends BaseAudioHandler
       if (Platform.isWindows || Platform.isLinux) {
         await engine.setDesktopAudioExclusive(desktopAudioExclusive);
       }
+      final preferHighestBitrateWifi =
+          await dao.getSettingBool(SettingKeys.preferHighestBitrateWifi) ??
+              false;
+      _resolver.setPreferHighestBitrateWifi(preferHighestBitrateWifi);
 
       final eqSource = await dao.getSettingStr(SettingKeys.eqSource);
       if (eqSource == EqSourceValues.device) {
@@ -640,11 +668,56 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   void _initSubscriptions() {
     _networkSub?.cancel();
     final handler = _errorHandler;
-    _networkSub = Connectivity().onConnectivityChanged.listen((routes) {
+    var receivedNetworkEvent = false;
+    void applyNetworkRoutes(List<ConnectivityResult> routes) {
       if (_isDisposed || !identical(handler, _errorHandler)) return;
-      handler
-          .setOnline(routes.any((route) => route != ConnectivityResult.none));
-    }, onError: (Object _) => handler.setOnline(true));
+      final prevRoute = _networkRoute;
+      final nextRoute = MediaResolverService.classifyConnectivity(routes);
+      final online = routes.any((route) => route != ConnectivityResult.none);
+      _networkRoute = nextRoute;
+      _isOnline = online;
+      handler.setOnline(online);
+      _resolver.onNetworkRouteChanged(nextRoute);
+      if (prevRoute == NetworkRouteType.wifi &&
+          nextRoute == NetworkRouteType.mobile) {
+        _healthyPlay.reset();
+      }
+      if (prevRoute == NetworkRouteType.mobile &&
+          nextRoute == NetworkRouteType.wifi) {
+        final current = _queueManager.currentTrack;
+        if (current != null &&
+            _deferredPreloadForTrackId == current.id &&
+            !_isLoadingTrack &&
+            !engine.suspendsPreload &&
+            engine.state != EngineState.idle) {
+          _deferredPreloadForTrackId = null;
+          _preResolveNextTrack(allowCellularPreload: true);
+        }
+      }
+    }
+
+    unawaited(
+      Connectivity().checkConnectivity().then((routes) {
+        if (receivedNetworkEvent) return;
+        applyNetworkRoutes(routes);
+      }).catchError((Object _) {
+        if (!receivedNetworkEvent &&
+            !_isDisposed &&
+            identical(handler, _errorHandler)) {
+          _isOnline = true;
+          handler.setOnline(true);
+        }
+      }),
+    );
+
+    _networkSub = Connectivity().onConnectivityChanged.listen((routes) {
+      receivedNetworkEvent = true;
+      applyNetworkRoutes(routes);
+    }, onError: (Object _) {
+      if (_isDisposed || !identical(handler, _errorHandler)) return;
+      _isOnline = true;
+      handler.setOnline(true);
+    });
     // Combine engine state signals into a single broadcast.
     _engineStateSub = Rx.combineLatest4(
       engine.stateStream,
@@ -660,11 +733,39 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     // Mark a track as successfully playing only once we see real position
     // advancement — guards circuit breaker against false positives.
     _positionSuccessSub = engine.positionStream.listen((pos) {
-      if (pos > Duration.zero &&
-          engine.state == EngineState.ready &&
-          engine.playing) {
+      final isPlaying = engine.playing;
+      final isReady = engine.state == EngineState.ready;
+      if (pos > Duration.zero && isReady && isPlaying) {
         final track = _queueManager.currentTrack;
-        if (track != null) _errorHandler.markTrackSuccess(track.id);
+        if (track != null) {
+          _errorHandler.markTrackSuccess(track.id);
+          if (_healthTrackId == track.id &&
+              !_currentTrackHealthRecorded &&
+              !_currentTrackHadNetworkError) {
+            _healthyPlay.recordTick(
+              position: pos,
+              isPlaying: isPlaying,
+              isReady: isReady,
+            );
+            if (_healthyPlay.hasReachedThreshold) {
+              _currentTrackHealthRecorded = true;
+              _resolver.recordHealthyPlay(route: _networkRoute);
+            }
+          }
+          if (_isOnline &&
+              !_isLoadingTrack &&
+              _deferredPreloadForTrackId == track.id &&
+              !CellularPreloadPolicy.shouldDeferPreload(
+                isMobileData: _isMobileData,
+                isNextOfflineOrLocal: false,
+                position: pos,
+                duration: engine.duration,
+                crossfadeDuration: engine.crossfadeDuration,
+              )) {
+            _deferredPreloadForTrackId = null;
+            _preResolveNextTrack(allowCellularPreload: true);
+          }
+        }
         // Renew a short-lived URL once near the end. Never restart a
         // healthy current track just because the network route changed.
         if (!_isLoadingTrack &&
@@ -677,6 +778,12 @@ class BloomeeMusicPlayer extends BaseAudioHandler
           _renewedStandby = true;
           _preResolveNextTrack();
         }
+      } else {
+        _healthyPlay.recordTick(
+          position: pos,
+          isPlaying: isPlaying,
+          isReady: isReady,
+        );
       }
     });
 
@@ -692,13 +799,14 @@ class BloomeeMusicPlayer extends BaseAudioHandler
           _retryPosition = engine.recoveryPosition;
         }
         if (_playRequested) {
-          _errorHandler.handleError(
-              _errorHandler.categorizeError(error), error, track);
+          final errorType = _errorHandler.categorizeError(error);
+          _handlePlayerError(errorType, error, track);
         }
       }
     });
 
     _queueSyncSub = _queueManager.tracksStream.listen((tracks) {
+      _deferredPreloadForTrackId = null;
       queue.add(tracks.map(trackToMediaItem).toList());
       _refreshPreloadIfStale();
       // Don't persist during restore — we'd just write back what we read.
@@ -824,25 +932,36 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     _errorHandler.cancelPendingRetry();
     // Manual pause clears any pending auto-resume.
     _shouldResumeAfterInterruption = false;
+    _healthyPlay.recordTick(
+      position: Duration.zero,
+      isPlaying: false,
+      isReady: false,
+    );
     await engine.pause();
   }
 
   @override
   Future<void> seek(Duration position) async {
     if (_isDisposed) return;
+    _healthyPlay.reset();
     await engine.seek(position);
+    _healthyPlay.reset();
   }
 
   Future<void> seekNSecForward(Duration n) async {
     if (_isDisposed) return;
+    _healthyPlay.reset();
     final dur = engine.duration;
     await engine.seek(engine.position + n > dur ? dur : engine.position + n);
+    _healthyPlay.reset();
   }
 
   Future<void> seekNSecBackward(Duration n) async {
     if (_isDisposed) return;
+    _healthyPlay.reset();
     final back = engine.position - n;
     await engine.seek(back < Duration.zero ? Duration.zero : back);
+    _healthyPlay.reset();
   }
 
   @override
@@ -850,6 +969,9 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     ++_intent;
     _playRequested = false;
     _retryPosition = Duration.zero;
+    _deferredPreloadForTrackId = null;
+    _preloadCheckSeq++;
+    _healthyPlay.reset();
     _errorHandler.resetCircuitBreaker();
     _shouldResumeAfterInterruption = false;
     _playCompleter?.operation.cancel();
@@ -869,7 +991,9 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     if (_isDisposed) return;
     if (engine.state == EngineState.ready ||
         engine.state == EngineState.buffering) {
+      _healthyPlay.reset();
       await engine.seek(Duration.zero);
+      _healthyPlay.reset();
     } else if (engine.state == EngineState.completed) {
       final track = _queueManager.currentTrack;
       if (track != null) await _enqueuePlayTrack(track, doPlay: true);
@@ -879,6 +1003,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   // ─── Loop / Shuffle ────────────────────────────────────────────────────────
 
   void setLoopMode(LoopMode mode) {
+    _deferredPreloadForTrackId = null;
     loopMode.add(mode);
     engine.setLoopMode(mode);
     // Loop-all changes what follows the last track.
@@ -896,10 +1021,46 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   // ─── Core Play Dispatch ────────────────────────────────────────────────────
 
   void _clearPreloadedMarker() {
+    _preloadCheckSeq++;
     _standbySource = null;
     _preloadedTrackId = null;
     _preloadedTrackOffline = false;
     _preloadTargetId = null;
+  }
+
+  void _handlePlayerError(
+    PlayerErrorType errorType,
+    String message,
+    Track track, [
+    dynamic originalError,
+  ]) {
+    final attemptSeq = _errorHandler.currentAttemptSequence;
+    if (_errorHandler.handleError(errorType, message, track, originalError)) {
+      _recordAdaptiveNetworkError(
+        track.id,
+        errorType,
+        markTrackHealth: _errorHandler.currentAttemptSequence == attemptSeq,
+      );
+    }
+  }
+
+  void _recordAdaptiveNetworkError(
+    String trackId,
+    PlayerErrorType errorType, {
+    bool markTrackHealth = true,
+  }) {
+    if (errorType != PlayerErrorType.networkDropped &&
+        errorType != PlayerErrorType.bufferingError) {
+      return;
+    }
+    if (markTrackHealth && _healthTrackId == trackId) {
+      _currentTrackHadNetworkError = true;
+    }
+    _resolver.recordNetworkRecovery(
+      route: _networkRoute,
+      online: _isOnline,
+      errorType: errorType,
+    );
   }
 
   Future<void> _enqueuePlayTrack(
@@ -912,6 +1073,13 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     _playRequested = doPlay;
     _needsReload = false;
     _renewedStandby = false;
+    _deferredPreloadForTrackId = null;
+    if (_healthTrackId != track.id) {
+      _healthTrackId = track.id;
+      _currentTrackHadNetworkError = false;
+      _currentTrackHealthRecorded = false;
+      _healthyPlay.reset();
+    }
     _preResolveOp?.cancel();
     _preResolveOp = null;
     _retryPosition = initialPosition ?? Duration.zero;
@@ -1002,6 +1170,10 @@ class BloomeeMusicPlayer extends BaseAudioHandler
         if (resolvedTrack.id != track.id) {
           // Smart Replace swapped in another track: track its success and
           // retries under the id now in the queue.
+          _healthTrackId = resolvedTrack.id;
+          _currentTrackHadNetworkError = false;
+          _currentTrackHealthRecorded = false;
+          _healthyPlay.reset();
           _errorHandler.registerAttempt(resolvedTrack.id);
           _updateCurrentTrack(resolvedTrack);
         }
@@ -1028,8 +1200,9 @@ class BloomeeMusicPlayer extends BaseAudioHandler
         isResolving.add(false);
         _needsReload = true;
         if (!_playRequested) return complete();
-        _errorHandler.handleError(
-          _errorHandler.categorizeError(result.error),
+        final errorType = _errorHandler.categorizeError(result.error);
+        _handlePlayerError(
+          errorType,
           result.error.toString(),
           resolvedTrack,
           result.error,
@@ -1061,8 +1234,12 @@ class BloomeeMusicPlayer extends BaseAudioHandler
       isResolving.add(false);
       _needsReload = true;
       if (!_playRequested) return complete();
-      _errorHandler.handleError(
-          PlayerErrorType.networkDropped, 'Network timeout', track, e);
+      _handlePlayerError(
+        PlayerErrorType.networkDropped,
+        'Network timeout',
+        resolvedTrack,
+        e,
+      );
       complete();
     } catch (e, stack) {
       if (!alive()) return;
@@ -1071,8 +1248,8 @@ class BloomeeMusicPlayer extends BaseAudioHandler
       if (!_playRequested) return complete();
       log('Play failed: ${track.title}: $e',
           name: 'BloomeeMusicPlayer', stackTrace: stack);
-      _errorHandler.handleError(
-          _errorHandler.categorizeError(e), e.toString(), resolvedTrack, e);
+      final errorType = _errorHandler.categorizeError(e);
+      _handlePlayerError(errorType, e.toString(), resolvedTrack, e);
       complete();
     }
   }
@@ -1154,17 +1331,53 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     if (nextId != _preloadTargetId) _preResolveNextTrack();
   }
 
-  void _preResolveNextTrack() {
+  void _preResolveNextTrack({bool allowCellularPreload = false}) {
     if (engine.suspendsPreload) return;
     final next = _queueManager.peekNext(loopMode: loopMode.value);
     _preResolveOp?.cancel();
     _clearPreloadedMarker();
-    _preloadTargetId = next?.id;
     if (next == null) {
+      _deferredPreloadForTrackId = null;
       _clearPreloadedMarker();
       engine.clearPreload(); // ignore: discarded_futures
       return;
     }
+
+    final currentTrack = _queueManager.currentTrack;
+    if (_isMobileData &&
+        !allowCellularPreload &&
+        !isLocalMediaId(next.id) &&
+        currentTrack != null &&
+        CellularPreloadPolicy.shouldDeferPreload(
+          isMobileData: true,
+          isNextOfflineOrLocal: false,
+          position: engine.position,
+          duration: engine.duration,
+          crossfadeDuration: engine.crossfadeDuration,
+        )) {
+      _deferredPreloadForTrackId = currentTrack.id;
+      engine.clearPreload(); // ignore: discarded_futures
+      final checkSeq = ++_preloadCheckSeq;
+      final currentId = currentTrack.id;
+      final nextId = next.id;
+      unawaited(_resolver.isTrackOfflineOrLocal(nextId).then((offline) {
+        if (!offline ||
+            _isDisposed ||
+            checkSeq != _preloadCheckSeq ||
+            _isLoadingTrack ||
+            engine.suspendsPreload ||
+            _queueManager.currentTrack?.id != currentId ||
+            _queueManager.peekNext(loopMode: loopMode.value)?.id != nextId) {
+          return;
+        }
+        _deferredPreloadForTrackId = null;
+        _preResolveNextTrack(allowCellularPreload: true);
+      }));
+      return;
+    }
+
+    _deferredPreloadForTrackId = null;
+    _preloadTargetId = next.id;
 
     final op = CancelableOperation.fromFuture(_resolveWithFallback(next));
     _preResolveOp = op;
@@ -1215,6 +1428,24 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     Future.microtask(() async {
       try {
         if (_isDisposed || !_playRequested || intent != _intent) return;
+        final completedTrack = _queueManager.currentTrack;
+        if (completedTrack != null &&
+            _healthTrackId == completedTrack.id &&
+            !_currentTrackHealthRecorded &&
+            !_currentTrackHadNetworkError) {
+          final trackDuration = engine.duration > Duration.zero
+              ? engine.duration
+              : (completedTrack.durationMs != null &&
+                      completedTrack.durationMs! > BigInt.zero
+                  ? Duration(milliseconds: completedTrack.durationMs!.toInt())
+                  : null);
+          if (_healthyPlay.qualifiesOnCompletion(
+            trackDuration: trackDuration,
+          )) {
+            _currentTrackHealthRecorded = true;
+            _resolver.recordHealthyPlay(route: _networkRoute);
+          }
+        }
         final advanced = _queueManager.advanceToNext(loopMode: loopMode.value);
         if (advanced) {
           final next = _queueManager.currentTrack;

@@ -1,4 +1,6 @@
 import 'package:Bloomee/core/models/exported.dart';
+import 'package:Bloomee/plugins/utils/media_id.dart';
+import 'package:Bloomee/services/player/player_error_handler.dart';
 import 'package:flutter/foundation.dart';
 
 enum AudioStreamQualityPreference {
@@ -444,4 +446,354 @@ class StreamQualitySelector {
     final now = BigInt.from(DateTime.now().millisecondsSinceEpoch ~/ 1000);
     return expiresAt > now;
   }
+}
+
+/// Pure policy deciding whether to defer standby-player preloading on
+/// metered cellular connections to avoid wasting data on skipped tracks.
+class CellularPreloadPolicy {
+  CellularPreloadPolicy._();
+
+  static const Duration minPreloadLead = Duration(seconds: 25);
+
+  static bool shouldDeferPreload({
+    required bool isMobileData,
+    required bool isNextOfflineOrLocal,
+    required Duration position,
+    required Duration? duration,
+    required Duration crossfadeDuration,
+  }) {
+    if (!isMobileData || isNextOfflineOrLocal) return false;
+    final safeCrossfade =
+        crossfadeDuration > Duration.zero ? crossfadeDuration : Duration.zero;
+    final threshold = safeCrossfade + minPreloadLead;
+    if (duration == null || duration <= Duration.zero) return true;
+    final clampedPosition = position > Duration.zero ? position : Duration.zero;
+    if (duration <= threshold * 2) {
+      final halfMs = (duration.inMilliseconds * 0.5).round();
+      return clampedPosition.inMilliseconds < halfMs;
+    }
+    return (duration - clampedPosition) > threshold;
+  }
+}
+
+/// Strictly ephemeral in-memory controller that steps down cellular streaming
+/// quality after consecutive online network/buffering recoveries and steps back
+/// up after sustained healthy plays. Never persists to `SettingsDAO`.
+class AdaptiveMobileQualityController {
+  static const int recoveriesBeforeStepDown = 2;
+  static const int healthyPlaysBeforeStepUp = 3;
+
+  static const List<AudioStreamQualityPreference> _ladder = [
+    AudioStreamQualityPreference.hiRes,
+    AudioStreamQualityPreference.lossless,
+    AudioStreamQualityPreference.high,
+    AudioStreamQualityPreference.medium,
+    AudioStreamQualityPreference.low,
+  ];
+
+  int _stepDownSteps = 0;
+  int _consecutiveRecoveries = 0;
+  int _consecutiveHealthyPlays = 0;
+
+  int get stepDownSteps => _stepDownSteps;
+  bool get isSteppedDown => _stepDownSteps > 0;
+  int get consecutiveRecoveries => _consecutiveRecoveries;
+  int get consecutiveHealthyPlays => _consecutiveHealthyPlays;
+
+  /// Records a playback recovery. Only online mobile `networkDropped` /
+  /// `bufferingError` events count; all other errors and routes are ignored.
+  ///
+  /// When [configuredPreference] is supplied, stepping stops cleanly at the
+  /// floor (`Low`) relative to that ceiling so recovering later never takes
+  /// extra healthy plays.
+  bool recordRecovery({
+    required NetworkRouteType route,
+    required bool online,
+    required PlayerErrorType errorType,
+    String? configuredPreference,
+  }) {
+    if (route != NetworkRouteType.mobile || !online) return false;
+    if (errorType != PlayerErrorType.networkDropped &&
+        errorType != PlayerErrorType.bufferingError) {
+      return false;
+    }
+
+    _consecutiveHealthyPlays = 0;
+    _consecutiveRecoveries++;
+    if (_consecutiveRecoveries < recoveriesBeforeStepDown) return false;
+
+    _consecutiveRecoveries = 0;
+    final maxSteps = configuredPreference == null
+        ? _ladder.length - 1
+        : (_ladder.length - 1) -
+            _ladder.indexOf(
+              AudioStreamQualityPreferenceX.fromStored(configuredPreference),
+            );
+    if (_stepDownSteps >= maxSteps) return false;
+
+    _stepDownSteps++;
+    return true;
+  }
+
+  /// Records an uninterrupted healthy mobile play. Steps back up one tier
+  /// after [healthyPlaysBeforeStepUp] consecutive healthy plays when stepped down.
+  bool recordHealthyPlay({required NetworkRouteType route}) {
+    if (route != NetworkRouteType.mobile) return false;
+    _consecutiveRecoveries = 0;
+    if (_stepDownSteps == 0) return false;
+
+    _consecutiveHealthyPlays++;
+    if (_consecutiveHealthyPlays < healthyPlaysBeforeStepUp) return false;
+
+    _consecutiveHealthyPlays = 0;
+    _stepDownSteps--;
+    return true;
+  }
+
+  /// Resets ephemeral step-down state immediately when moving to Wi-Fi.
+  void onNetworkRoute(NetworkRouteType route) {
+    if (route == NetworkRouteType.wifi) {
+      reset();
+    }
+  }
+
+  /// Clears all ephemeral counters and step-down offsets.
+  void reset() {
+    _stepDownSteps = 0;
+    _consecutiveRecoveries = 0;
+    _consecutiveHealthyPlays = 0;
+  }
+
+  /// Returns the effective streaming quality label for [route] without ever
+  /// exceeding [configured] or dropping below `Low`.
+  String effectivePreference(
+    String configured, {
+    required NetworkRouteType route,
+  }) {
+    final normalized = normalizeStoredStreamQualityLabel(
+      configured,
+      fallback: AudioStreamQualityPreference.high.label,
+    );
+    if (route == NetworkRouteType.wifi) {
+      reset();
+      return normalized;
+    }
+    if (route != NetworkRouteType.mobile || _stepDownSteps == 0) {
+      return normalized;
+    }
+    final base = AudioStreamQualityPreferenceX.fromStored(normalized);
+    final startIdx = _ladder.indexOf(base);
+    final effectiveIdx =
+        (startIdx + _stepDownSteps).clamp(startIdx, _ladder.length - 1);
+    return _ladder[effectiveIdx].label;
+  }
+}
+
+/// Accumulates verified, uninterrupted playback progress so forward seeks or
+/// pauses cannot falsify healthy mobile streaming recovery.
+class HealthyPlayAccumulator {
+  static const Duration healthyPlayThreshold = Duration(seconds: 30);
+  static const int maxPositionDeltaMs = 5000;
+  static const int wallSlackMs = 1500;
+  static const double shortTrackCompletionRatio = 0.85;
+
+  final int Function() _nowMs;
+
+  int? _lastPosMs;
+  int? _lastWallMs;
+  int _accumulatedMs = 0;
+
+  HealthyPlayAccumulator({int Function()? clockMs})
+      : _nowMs = clockMs ?? _defaultClockMs;
+
+  static int _defaultClockMs() => DateTime.now().millisecondsSinceEpoch;
+
+  Duration get accumulated => Duration(milliseconds: _accumulatedMs);
+  int get accumulatedMs => _accumulatedMs;
+
+  /// Records a position observation and returns total accumulated real play.
+  ///
+  /// Only positive deltas while playing and ready with
+  /// `0 < posDelta <= wallDelta + 1500ms` and `posDelta <= 5s` are counted,
+  /// rejecting pauses, backward seeks, and forward seek jumps.
+  Duration recordTick({
+    required Duration position,
+    required bool isPlaying,
+    required bool isReady,
+  }) {
+    final nowMs = _nowMs();
+    if (!isPlaying || !isReady || position <= Duration.zero) {
+      _lastPosMs = null;
+      _lastWallMs = null;
+      return accumulated;
+    }
+
+    final posMs = position.inMilliseconds;
+    final prevPosMs = _lastPosMs;
+    final prevWallMs = _lastWallMs;
+    _lastPosMs = posMs;
+    _lastWallMs = nowMs;
+
+    if (prevPosMs == null || prevWallMs == null) {
+      return accumulated;
+    }
+
+    final posDelta = posMs - prevPosMs;
+    final wallDelta = nowMs - prevWallMs;
+    if (posDelta <= 0 ||
+        wallDelta < 0 ||
+        posDelta > maxPositionDeltaMs ||
+        posDelta > wallDelta + wallSlackMs) {
+      return accumulated;
+    }
+
+    _accumulatedMs += posDelta;
+    return accumulated;
+  }
+
+  bool get hasReachedThreshold =>
+      _accumulatedMs >= healthyPlayThreshold.inMilliseconds;
+
+  /// Whether a completed track accumulated enough real playback to count as
+  /// healthy (`>= 30s`, or `>= min(duration, 30s) * 0.85` for short tracks
+  /// `< 30s` with known positive duration).
+  bool qualifiesOnCompletion({Duration? trackDuration}) {
+    if (hasReachedThreshold) return true;
+    if (trackDuration == null || trackDuration <= Duration.zero) return false;
+    final durMs = trackDuration.inMilliseconds;
+    if (durMs >= healthyPlayThreshold.inMilliseconds) return false;
+    final requiredMs =
+        (durMs.clamp(0, healthyPlayThreshold.inMilliseconds) *
+                shortTrackCompletionRatio)
+            .round();
+    return _accumulatedMs >= requiredMs;
+  }
+
+  void reset() {
+    _lastPosMs = null;
+    _lastWallMs = null;
+    _accumulatedMs = 0;
+  }
+}
+
+const int kCrossPluginMinBitrateGainBps = 64000;
+const int kCrossPluginUntaggedUpgradeMinBps = 256000;
+
+int _qualityTierRank(Quality? quality) => switch (quality) {
+      Quality.lossless => 3,
+      Quality.high => 2,
+      Quality.medium => 1,
+      Quality.low => 0,
+      null => -1,
+    };
+
+/// Dedicated Wi-Fi cross-plugin upgrade comparator.
+///
+/// Intentionally does NOT reuse `StreamQualitySelector._pickBestLossy`'s
+/// codec-over-bitrate ranking so higher explicit bitrate (e.g. 320 kbps AAC)
+/// upgrades over lower-bitrate Opus (e.g. 140 kbps Opus) while strictly
+/// respecting [wifiPreference]'s ceiling.
+bool shouldUpgradeCrossPluginStream({
+  required AudioStreamQualityPreference wifiPreference,
+  required Quality? currentQuality,
+  required int currentBitrateBps,
+  required Quality? candidateQuality,
+  required int candidateBitrateBps,
+  int currentBits = 0,
+  int currentRate = 0,
+  int candidateBits = 0,
+  int candidateRate = 0,
+}) {
+  final allowsUpgrade = wifiPreference == AudioStreamQualityPreference.high ||
+      wifiPreference == AudioStreamQualityPreference.lossless ||
+      wifiPreference == AudioStreamQualityPreference.hiRes;
+  if (!allowsUpgrade) return false;
+
+  final allowsLossless =
+      wifiPreference == AudioStreamQualityPreference.lossless ||
+          wifiPreference == AudioStreamQualityPreference.hiRes;
+
+  final currentIsLossless = currentQuality == Quality.lossless;
+  final candidateIsLossless = candidateQuality == Quality.lossless;
+
+  if (candidateIsLossless && !allowsLossless) return false;
+  if (candidateIsLossless && !currentIsLossless) return true;
+  if (currentIsLossless && !candidateIsLossless) return false;
+
+  if (currentIsLossless && candidateIsLossless) {
+    if (wifiPreference == AudioStreamQualityPreference.hiRes) {
+      final currentHiRes = currentBits >= 24 && currentRate > 48000;
+      final candidateHiRes = candidateBits >= 24 && candidateRate > 48000;
+      if (candidateHiRes && !currentHiRes) return true;
+      if (currentHiRes && !candidateHiRes) return false;
+      if (candidateHiRes && currentHiRes) {
+        if (candidateRate > currentRate ||
+            (candidateRate == currentRate && candidateBits > currentBits)) {
+          return true;
+        }
+        if (candidateRate < currentRate ||
+            (candidateRate == currentRate && candidateBits < currentBits)) {
+          return false;
+        }
+      }
+    }
+    return currentBitrateBps > 0 &&
+        candidateBitrateBps > 0 &&
+        candidateBitrateBps - currentBitrateBps >= kCrossPluginMinBitrateGainBps;
+  }
+
+  final currentBps = currentBitrateBps > 0 ? currentBitrateBps : 0;
+  final candidateBps = candidateBitrateBps > 0 ? candidateBitrateBps : 0;
+  final currentRank = _qualityTierRank(currentQuality);
+  final candidateRank = _qualityTierRank(candidateQuality);
+  final strictlyHigherAllowedTier = currentRank >= 0 &&
+      candidateRank > currentRank &&
+      candidateRank <= _qualityTierRank(Quality.high);
+
+  if (candidateBps <= 0) {
+    return currentBps == 0 && strictlyHigherAllowedTier;
+  }
+
+  if (currentBps > 0) {
+    return candidateBps - currentBps >= kCrossPluginMinBitrateGainBps;
+  }
+
+  return candidateBps >= kCrossPluginUntaggedUpgradeMinBps ||
+      strictlyHigherAllowedTier;
+}
+
+/// Strict safety filter for playback-time cross-plugin quality upgrades.
+/// Guards `matching.rs`'s empty-artist loophole and enforces a 3-second
+/// duration window when both durations are known.
+bool isCrossPluginQualityMatch({
+  required Track source,
+  required Track candidate,
+  required double confidence,
+  required bool isStrongMatch,
+}) {
+  if (source.id == candidate.id) return false;
+  final sourcePlugin = (tryParseMediaId(source.id)?.pluginId ?? '').trim();
+  final candidatePlugin =
+      (tryParseMediaId(candidate.id)?.pluginId ?? '').trim();
+  if (sourcePlugin.isEmpty ||
+      candidatePlugin.isEmpty ||
+      sourcePlugin == candidatePlugin) {
+    return false;
+  }
+  if (!confidence.isFinite || confidence < 0.90 || !isStrongMatch) return false;
+
+  final hasSourceArtist = source.artists.any((a) => a.name.trim().isNotEmpty);
+  final hasCandidateArtist =
+      candidate.artists.any((a) => a.name.trim().isNotEmpty);
+  if (!hasSourceArtist || !hasCandidateArtist) return false;
+
+  final sourceDurationMs = source.durationMs?.toInt() ?? 0;
+  final candidateDurationMs = candidate.durationMs?.toInt() ?? 0;
+  if (sourceDurationMs > 0 &&
+      candidateDurationMs > 0 &&
+      (sourceDurationMs - candidateDurationMs).abs() > 3000) {
+    return false;
+  }
+
+  return true;
 }

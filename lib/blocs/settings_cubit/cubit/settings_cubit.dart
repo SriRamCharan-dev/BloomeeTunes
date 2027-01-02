@@ -25,6 +25,8 @@ class SettingsCubit extends Cubit<SettingsState> {
   Future<void> _resamplerQualityWrite = Future<void>.value();
   int _desktopAudioExclusiveSeq = 0;
   Future<void> _desktopAudioExclusiveWrite = Future<void>.value();
+  int _preferHighestBitrateWifiSeq = 0;
+  Future<void> _preferHighestBitrateWifiWrite = Future<void>.value();
 
   SettingsCubit(this._settingsRepo,
       {required BackupRepository backupRepository})
@@ -243,6 +245,12 @@ class SettingsCubit extends Cubit<SettingsState> {
         () => _settingsRepo.getSettingBool(SettingKeys.desktopAudioExclusive),
         SettingKeys.desktopAudioExclusive,
       ),
+      // [37] preferHighestBitrateWifi
+      _readSetting(
+        () =>
+            _settingsRepo.getSettingBool(SettingKeys.preferHighestBitrateWifi),
+        SettingKeys.preferHighestBitrateWifi,
+      ),
     ]);
 
     // Normalize stream quality labels.
@@ -375,6 +383,7 @@ class SettingsCubit extends Cubit<SettingsState> {
       strmQuality: normalizedStrmQ,
       strmQualityWifi: normalizedWifiQ,
       strmQualityMobile: normalizedMobileQ,
+      preferHighestBitrateWifi: (results[37] as bool?) ?? false,
       replayGainMode: replayGainMode,
       replayGainFallback: replayGainFallback,
       androidAudioOutput: androidAudioOutput,
@@ -722,6 +731,37 @@ class SettingsCubit extends Cubit<SettingsState> {
         completer.complete();
       } catch (e, st) {
         if (seq == _desktopAudioExclusiveSeq && !isClosed) {
+          completer.completeError(e, st);
+        } else {
+          completer.complete();
+        }
+      }
+    });
+
+    return completer.future;
+  }
+
+  Future<void> setPreferHighestBitrateWifi(bool v) {
+    final seq = ++_preferHighestBitrateWifiSeq;
+    final prev = _preferHighestBitrateWifiWrite;
+    final completer = Completer<void>();
+
+    _preferHighestBitrateWifiWrite = prev.catchError((_) {}).then((_) async {
+      if (seq != _preferHighestBitrateWifiSeq || isClosed) {
+        completer.complete();
+        return;
+      }
+      try {
+        await _settingsRepo.putSettingBool(
+          SettingKeys.preferHighestBitrateWifi,
+          v,
+        );
+        if (seq == _preferHighestBitrateWifiSeq && !isClosed) {
+          emit(state.copyWith(preferHighestBitrateWifi: v));
+        }
+        completer.complete();
+      } catch (e, st) {
+        if (seq == _preferHighestBitrateWifiSeq && !isClosed) {
           completer.completeError(e, st);
         } else {
           completer.complete();

@@ -57,6 +57,7 @@ class PlayerSettings extends StatelessWidget {
             prev.strmQuality != curr.strmQuality ||
             prev.strmQualityWifi != curr.strmQualityWifi ||
             prev.strmQualityMobile != curr.strmQualityMobile ||
+            prev.preferHighestBitrateWifi != curr.preferHighestBitrateWifi ||
             prev.replayGainMode != curr.replayGainMode ||
             prev.replayGainFallback != curr.replayGainFallback ||
             prev.androidAudioOutput != curr.androidAudioOutput ||
@@ -106,6 +107,21 @@ class PlayerSettings extends StatelessWidget {
                           .key;
                       await context.read<SettingsCubit>().setStrmQualityWifi(key);
                       await player.refreshAudioSource();
+                    },
+                  ),
+                  const SettingDivider(),
+                  SettingToggleTile(
+                    icon: Icons.high_quality_rounded,
+                    title: 'Prefer highest-bitrate plugin on Wi-Fi',
+                    subtitle:
+                        'Queries up to 2 installed plugins at playback time on Wi-Fi only for a higher-bitrate match within your Wi-Fi ceiling. Does not modify your queue or playlists.',
+                    value: state.preferHighestBitrateWifi,
+                    onChanged: (v) async {
+                      final cubit = context.read<SettingsCubit>();
+                      await cubit.setPreferHighestBitrateWifi(v);
+                      await player.configurePreferHighestBitrateWifi(
+                        cubit.state.preferHighestBitrateWifi,
+                      );
                     },
                   ),
                   const SettingDivider(),

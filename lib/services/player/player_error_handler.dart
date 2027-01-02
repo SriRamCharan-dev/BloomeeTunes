@@ -95,6 +95,8 @@ class PlayerErrorHandler {
   int _currentAttemptSequence = 0;
   int _handledFailureSequence = -1;
 
+  int get currentAttemptSequence => _currentAttemptSequence;
+
   int _currentTrackRetries = 0;
   int _consecutiveTrackFailures = 0;
   String? _currentTrackId;
@@ -120,10 +122,14 @@ class PlayerErrorHandler {
     }
   }
 
+  static final RegExp _http401Pattern = RegExp(r'\b401\b');
+
   PlayerErrorType categorizeError(dynamic error) {
     final msg = error.toString().toLowerCase();
 
-    if (msg.contains('403') ||
+    if (_http401Pattern.hasMatch(msg) ||
+        msg.contains('unauthorized') ||
+        msg.contains('403') ||
         msg.contains('forbidden') ||
         msg.contains('expired') ||
         msg.contains('410')) {
@@ -161,9 +167,9 @@ class PlayerErrorHandler {
     return PlayerErrorType.unknownError;
   }
 
-  void handleError(PlayerErrorType type, String message, Track? track,
+  bool handleError(PlayerErrorType type, String message, Track? track,
       [dynamic originalError]) {
-    if (track == null) return;
+    if (track == null) return false;
 
     // STATE GATE: Guarantee we only process exactly ONE failure per attempt sequence.
     // This perfectly eliminates race conditions from libmpv spamming 10 errors for one crash.
@@ -171,7 +177,7 @@ class PlayerErrorHandler {
       dev.log(
           'Suppressed cascading error for attempt $_currentAttemptSequence: $message',
           name: 'PlayerErrorHandler');
-      return;
+      return false;
     }
 
     _handledFailureSequence = _currentAttemptSequence;
@@ -188,7 +194,7 @@ class PlayerErrorHandler {
 
     if (type == PlayerErrorType.permissionError) {
       _handleTrackTotalFailure(track);
-      return;
+      return true;
     }
 
     if (type == PlayerErrorType.sourceError ||
@@ -200,7 +206,7 @@ class PlayerErrorHandler {
         type == PlayerErrorType.bufferingError;
     if (network && !_online) {
       _waitOffline();
-      return;
+      return true;
     }
 
     if (_currentTrackRetries < _retryConfig.maxRetriesPerTrack) {
@@ -229,6 +235,7 @@ class PlayerErrorHandler {
     } else {
       _handleTrackTotalFailure(track);
     }
+    return true;
   }
 
   void _handleTrackTotalFailure(Track track,

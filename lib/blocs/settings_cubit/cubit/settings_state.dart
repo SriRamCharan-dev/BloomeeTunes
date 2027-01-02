@@ -10,6 +10,7 @@ class SettingsState extends Equatable {
   final String strmQuality;
   final String strmQualityWifi;
   final String strmQualityMobile;
+  final bool preferHighestBitrateWifi;
   final String replayGainMode;
   final String replayGainFallback;
   final String androidAudioOutput;
@@ -54,6 +55,7 @@ class SettingsState extends Equatable {
     required this.strmQuality,
     required this.strmQualityWifi,
     required this.strmQualityMobile,
+    required this.preferHighestBitrateWifi,
     required this.replayGainMode,
     required this.replayGainFallback,
     required this.androidAudioOutput,
@@ -95,6 +97,7 @@ class SettingsState extends Equatable {
     String? strmQuality,
     String? strmQualityWifi,
     String? strmQualityMobile,
+    bool? preferHighestBitrateWifi,
     String? replayGainMode,
     String? replayGainFallback,
     String? androidAudioOutput,
@@ -135,6 +138,8 @@ class SettingsState extends Equatable {
       strmQuality: strmQuality ?? this.strmQuality,
       strmQualityWifi: strmQualityWifi ?? this.strmQualityWifi,
       strmQualityMobile: strmQualityMobile ?? this.strmQualityMobile,
+      preferHighestBitrateWifi:
+          preferHighestBitrateWifi ?? this.preferHighestBitrateWifi,
       replayGainMode: replayGainMode ?? this.replayGainMode,
       replayGainFallback: replayGainFallback ?? this.replayGainFallback,
       androidAudioOutput: androidAudioOutput ?? this.androidAudioOutput,
@@ -186,6 +191,7 @@ class SettingsState extends Equatable {
         strmQuality,
         strmQualityWifi,
         strmQualityMobile,
+        preferHighestBitrateWifi,
         replayGainMode,
         replayGainFallback,
         androidAudioOutput,
@@ -230,6 +236,7 @@ class SettingsInitial extends SettingsState {
           strmQuality: "High",
           strmQualityWifi: "High",
           strmQualityMobile: "High",
+          preferHighestBitrateWifi: false,
           replayGainMode: ReplayGainValues.off,
           replayGainFallback: ReplayGainFallbackValues.off,
           androidAudioOutput: AndroidAudioOutputValues.audioTrack,

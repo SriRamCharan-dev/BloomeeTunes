@@ -22,6 +22,7 @@ class SettingKeys {
   static const String strmQuality = "streamQuality";
   static const String strmQualityWifi = "streamQualityWifi";
   static const String strmQualityMobile = "streamQualityMobile";
+  static const String preferHighestBitrateWifi = "preferHighestBitrateWifi";
   static const String autoPlay = "autoPlaySimilarItems";
   static const String autoResolveUnavailableTracks =
       "autoResolveUnavailableTracks";
