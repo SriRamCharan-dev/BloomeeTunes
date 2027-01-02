@@ -55,7 +55,8 @@ class AudioRouteInfo {
   }
 
   static const int _maxNameLength = 128;
-  static final _oscEscapePattern = RegExp(r'\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)');
+  static final _oscEscapePattern =
+      RegExp(r'\x1B\][^\x07\x1B]*(?:\x07|\x1B\\|(?=\x1B)|$)');
   static final _ansiEscapePattern = RegExp(r'\x1B\[[0-?]*[ -/]*[@-~]');
   static final _invisibleFormatPattern =
       RegExp(r'[\u200B-\u200F\u202A-\u202E\u2066-\u2069]+');
@@ -95,12 +96,18 @@ class AudioRouteInfo {
 /// Honest snapshot of Android 14+ (API 34) USB bit-perfect mixer capability
 /// and active state. Never claims bit-perfect delivery unless Android reports
 /// `MIXER_BEHAVIOR_BIT_PERFECT` active on a connected USB output device.
+/// `MIXER_BEHAVIOR_DEFAULT` (`mixerMode == 'native_rate'`) never sets `active`
+/// or `isEngaged` and must never bypass DSP/EQ/ReplayGain/crossfade.
 @immutable
 class UsbBitPerfectStatus {
   final bool apiSupported;
   final bool deviceConnected;
   final bool supported;
   final bool active;
+  final String mixerMode;
+  final bool nativeRateSupported;
+  final bool isCarMode;
+  final bool mediaTekCaution;
   final int? deviceId;
   final String? deviceName;
   final int? sampleRate;
@@ -114,6 +121,10 @@ class UsbBitPerfectStatus {
     this.deviceConnected = false,
     this.supported = false,
     this.active = false,
+    this.mixerMode = 'none',
+    this.nativeRateSupported = false,
+    this.isCarMode = false,
+    this.mediaTekCaution = false,
     this.deviceId,
     this.deviceName,
     this.sampleRate,
@@ -125,7 +136,27 @@ class UsbBitPerfectStatus {
 
   static const unsupported = UsbBitPerfectStatus();
 
-  bool get isEngaged => apiSupported && deviceConnected && supported && active;
+  /// True strictly when `MIXER_BEHAVIOR_BIT_PERFECT` is active on a connected
+  /// supported USB DAC. `native_rate` (`MIXER_BEHAVIOR_DEFAULT`) never engages
+  /// DSP bypass.
+  bool get isEngaged =>
+      apiSupported &&
+      deviceConnected &&
+      supported &&
+      active &&
+      mixerMode != 'native_rate';
+
+  /// True when Android reports a `MIXER_BEHAVIOR_DEFAULT` native sample-rate
+  /// mixer configuration without bit-perfect bypass.
+  bool get isNativeRateActive =>
+      apiSupported &&
+      deviceConnected &&
+      !isEngaged &&
+      mixerMode == 'native_rate';
+
+  String? get mediaTekCautionLabel => mediaTekCaution
+      ? 'MediaTek device: rapid USB switching is throttled'
+      : null;
 
   static String? _formatSampleRate(int? hz) {
     if (hz == null || hz <= 0) return null;
@@ -147,13 +178,59 @@ class UsbBitPerfectStatus {
 
   String get statusLabel {
     if (!apiSupported) return 'Requires Android 14 (API 34) or newer';
+    if (isCarMode || reason == 'car_mode_blocked') {
+      if (isEngaged) {
+        final rate = _formatSampleRate(sampleRate);
+        final at = rate != null ? ' at $rate' : '';
+        return 'Active$at · Android Auto active (could not disable)';
+      }
+      return 'Android Auto / Car Mode active — USB direct mode paused';
+    }
     if (reason == 'permission_denied') {
+      if (isEngaged) {
+        final rate = _formatSampleRate(sampleRate);
+        final enc = _formatEncoding(encoding);
+        if (rate != null && enc != null) {
+          return 'Active at $rate ($enc) · Could not turn off (permission unavailable)';
+        }
+        if (rate != null) {
+          return 'Active at $rate · Could not turn off (permission unavailable)';
+        }
+        return 'Bit-perfect mixer active · Could not turn off (permission unavailable)';
+      }
       return 'Audio mixer permission unavailable';
     }
+    if (reason == 'throttled') {
+      if (isEngaged) {
+        final rate = _formatSampleRate(sampleRate);
+        final at = rate != null ? ' at $rate' : '';
+        return 'Active$at · Rapid USB switching throttled';
+      }
+      if (isNativeRateActive) {
+        final rate = _formatSampleRate(sampleRate);
+        final rateText = rate != null
+            ? 'Native $rate mixer active'
+            : 'Native-rate mixer active';
+        return '$rateText · Rapid USB switching throttled';
+      }
+      return 'Rapid USB switching throttled — try again shortly';
+    }
     if (!deviceConnected) return 'No bit-perfect USB DAC detected';
+    if (isNativeRateActive) {
+      final rate = _formatSampleRate(sampleRate);
+      final prefix =
+          supported ? 'Bit-perfect off' : 'Bit-perfect unsupported';
+      return rate != null
+          ? '$prefix · Native $rate mixer active'
+          : '$prefix · Native-rate mixer active';
+    }
     if (!supported) {
-      return reason == 'query_failed'
-          ? 'Could not query USB DAC mixer modes'
+      if (reason == 'query_failed') return 'Could not query USB DAC mixer modes';
+      if (reason == 'set_failed') {
+        return 'USB DAC refused native-rate mixer mode';
+      }
+      return nativeRateSupported
+          ? "Not supported by this device's audio HAL · Native-rate fallback available"
           : "Not supported by this device's audio HAL";
     }
     if (isEngaged) {
@@ -179,8 +256,39 @@ class UsbBitPerfectStatus {
     if (map == null) return UsbBitPerfectStatus.unsupported;
     final apiSupported = map['apiSupported'] == true;
     final deviceConnected = map['deviceConnected'] == true;
-    final supported = apiSupported && deviceConnected && map['supported'] == true;
-    final active = supported && map['active'] == true;
+    final supported =
+        apiSupported && deviceConnected && map['supported'] == true;
+    final nativeRateSupported =
+        apiSupported && deviceConnected && map['nativeRateSupported'] == true;
+    final isCarMode = map['isCarMode'] == true;
+    final mediaTekCaution = map['mediaTekCaution'] == true;
+
+    final rawMixerMode = map['mixerMode'];
+    final sanitizedMixerMode = rawMixerMode is String
+        ? AudioRouteInfo._sanitizeName(rawMixerMode.toLowerCase())
+        : null;
+    final rawActive = map['active'] == true;
+
+    final String parsedMode;
+    if (sanitizedMixerMode == 'bit_perfect' ||
+        sanitizedMixerMode == 'native_rate' ||
+        sanitizedMixerMode == 'none') {
+      parsedMode = sanitizedMixerMode!;
+    } else if (rawMixerMode == null) {
+      // Backwards compatibility with older Phase 3 maps omitting mixerMode.
+      parsedMode = (supported && rawActive) ? 'bit_perfect' : 'none';
+    } else {
+      parsedMode = 'none';
+    }
+
+    // Never report active=true or trigger DSP bypass on MIXER_BEHAVIOR_DEFAULT
+    // ('native_rate') or unrecognized/none modes.
+    final active = supported && rawActive && parsedMode == 'bit_perfect';
+    final effectiveMixerMode = !apiSupported || !deviceConnected
+        ? 'none'
+        : (parsedMode == 'bit_perfect' && !active)
+            ? 'none'
+            : parsedMode;
 
     final rawDeviceId = map['deviceId'];
     final deviceId = rawDeviceId is int ? rawDeviceId : null;
@@ -224,18 +332,25 @@ class UsbBitPerfectStatus {
         ? AudioRouteInfo._sanitizeName(rawReason.toLowerCase())
         : null;
 
+    final retainFormat = active || effectiveMixerMode == 'native_rate';
+    final retainCapabilities = supported || nativeRateSupported;
+
     return UsbBitPerfectStatus(
       apiSupported: apiSupported,
       deviceConnected: deviceConnected,
       supported: supported,
       active: active,
+      mixerMode: effectiveMixerMode,
+      nativeRateSupported: nativeRateSupported,
+      isCarMode: isCarMode,
+      mediaTekCaution: mediaTekCaution,
       deviceId: deviceId,
       deviceName: deviceName,
-      sampleRate: active ? sampleRate : null,
-      encoding: active ? encoding : null,
+      sampleRate: retainFormat ? sampleRate : null,
+      encoding: retainFormat ? encoding : null,
       supportedSampleRates:
-          supported ? List<int>.unmodifiable(sortedRates) : const [],
-      supportedEncodings: supported
+          retainCapabilities ? List<int>.unmodifiable(sortedRates) : const [],
+      supportedEncodings: retainCapabilities
           ? List<String>.unmodifiable(encodings.toList())
           : const [],
       reason: reason,
@@ -250,6 +365,10 @@ class UsbBitPerfectStatus {
           other.deviceConnected == deviceConnected &&
           other.supported == supported &&
           other.active == active &&
+          other.mixerMode == mixerMode &&
+          other.nativeRateSupported == nativeRateSupported &&
+          other.isCarMode == isCarMode &&
+          other.mediaTekCaution == mediaTekCaution &&
           other.deviceId == deviceId &&
           other.deviceName == deviceName &&
           other.sampleRate == sampleRate &&
@@ -264,6 +383,10 @@ class UsbBitPerfectStatus {
         deviceConnected,
         supported,
         active,
+        mixerMode,
+        nativeRateSupported,
+        isCarMode,
+        mediaTekCaution,
         deviceId,
         deviceName,
         sampleRate,

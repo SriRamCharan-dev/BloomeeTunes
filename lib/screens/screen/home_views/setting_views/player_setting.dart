@@ -683,9 +683,25 @@ class UsbBitPerfectControls extends StatelessWidget {
       builder: (context, snapshot) {
         final status = snapshot.data ?? initialStatus;
         final isEngaged = status.isEngaged;
-        final statusColor = isEngaged
-            ? Default_Theme.accentColor2
-            : Default_Theme.primaryColor2.withValues(alpha: 0.65);
+        final isNativeRate = status.isNativeRateActive;
+        final isCarBlocked =
+            status.isCarMode || status.reason == 'car_mode_blocked';
+        final isEngagedPermissionError =
+            isEngaged && status.reason == 'permission_denied';
+        final isCaution = isCarBlocked || isEngagedPermissionError;
+        final statusColor = isCaution
+            ? Colors.amber.shade300
+            : isEngaged
+                ? Default_Theme.accentColor2
+                : Default_Theme.primaryColor2.withValues(alpha: 0.65);
+        final statusIcon = isCaution
+            ? Icons.warning_amber_rounded
+            : isEngaged
+                ? Icons.check_circle_outline_rounded
+                : isNativeRate
+                    ? Icons.tune_rounded
+                    : Icons.info_outline_rounded;
+        final mediaTekNote = status.mediaTekCautionLabel;
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -694,20 +710,67 @@ class UsbBitPerfectControls extends StatelessWidget {
               icon: Icons.usb_rounded,
               title: 'Bit-perfect USB DAC (Android 14+)',
               subtitle:
-                  'Requests MIXER_BEHAVIOR_BIT_PERFECT on compatible USB DACs. '
-                  'Bypasses in-app EQ, ReplayGain, and crossfade only while active. '
-                  'Android routes bit-perfect only when the audio format matches the DAC.',
+                  'Requests MIXER_BEHAVIOR_BIT_PERFECT on compatible USB DACs '
+                  '(falls back to native sample-rate mixing without bypassing DSP '
+                  'when unsupported). In bit-perfect mode, Android bypasses app '
+                  'EQ/volume and hands volume control to the USB DAC.',
               value: enabled,
               onChanged: onToggle,
             ),
+            if (enabled || isEngaged)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: Colors.amber.shade300.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.volume_up_rounded,
+                        size: 16,
+                        color: Colors.amber.shade300,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'In bit-perfect mode, Android bypasses app EQ/volume '
+                          'and hands volume control to the USB DAC. Lower the '
+                          'DAC/headphone volume first — DACs without hardware '
+                          'volume control may play at full volume.',
+                          softWrap: true,
+                          style: Default_Theme.secondoryTextStyle.copyWith(
+                            color: Colors.amber.shade200,
+                            fontSize: 12,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 12, 12),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                0,
+                12,
+                mediaTekNote != null ? 4 : 12,
+              ),
               child: Row(
                 children: [
                   Icon(
-                    isEngaged
-                        ? Icons.check_circle_outline_rounded
-                        : Icons.info_outline_rounded,
+                    statusIcon,
                     size: 16,
                     color: statusColor,
                   ),
@@ -719,8 +782,9 @@ class UsbBitPerfectControls extends StatelessWidget {
                       style: Default_Theme.secondoryTextStyle.copyWith(
                         color: statusColor,
                         fontSize: 12.5,
-                        fontWeight:
-                            isEngaged ? FontWeight.w600 : FontWeight.w400,
+                        fontWeight: (isEngaged || isCaution)
+                            ? FontWeight.w600
+                            : FontWeight.w400,
                       ),
                     ),
                   ),
@@ -738,6 +802,32 @@ class UsbBitPerfectControls extends StatelessWidget {
                 ],
               ),
             ),
+            if (mediaTekNote != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      size: 15,
+                      color: Colors.amber.shade300,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        mediaTekNote,
+                        softWrap: true,
+                        style: Default_Theme.secondoryTextStyle.copyWith(
+                          color: Colors.amber.shade200,
+                          fontSize: 12,
+                          height: 1.3,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
           ],
         );
       },

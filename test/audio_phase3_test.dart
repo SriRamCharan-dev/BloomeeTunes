@@ -977,16 +977,20 @@ void main() {
           );
         }
 
-        await tester.tap(find.byTooltip('Refresh USB DAC status'));
+        final refreshFinder = find.byTooltip('Refresh USB DAC status');
+        await tester.ensureVisible(refreshFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(refreshFinder);
         await tester.pumpAndSettle();
         expect(refreshCount, 1);
 
-        await tester.tap(
-          find.descendant(
-            of: find.byType(SettingToggleTile),
-            matching: find.byType(GestureDetector),
-          ),
+        final toggleFinder = find.descendant(
+          of: find.byType(SettingToggleTile),
+          matching: find.byType(GestureDetector),
         );
+        await tester.ensureVisible(toggleFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(toggleFinder);
         await tester.pumpAndSettle();
         expect(toggledTo, [true]);
       });

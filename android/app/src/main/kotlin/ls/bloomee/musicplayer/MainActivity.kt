@@ -1,6 +1,8 @@
 package ls.bloomee.musicplayer
 
+import android.app.UiModeManager
 import android.content.Intent
+import android.content.res.Configuration
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -11,6 +13,7 @@ import android.os.Build
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -34,6 +37,10 @@ class MainActivity : AudioServiceActivity() {
     private var mixerAttributesListener: Any? = null
     private var audioManagerRef: AudioManager? = null
     private var activeUsbBitPerfectDeviceId: Int? = null
+    private var activeUsbNativeRateDeviceId: Int? = null
+    private var lastMixerChangeElapsedMs: Long = -1L
+    private var pendingUsbStatusDispatch: Runnable? = null
+    private val isMediaTek: Boolean by lazy { isMediaTekDevice() }
     private val errors = ConcurrentLinkedQueue<String>()
     private val sharedTexts = ConcurrentLinkedQueue<String>()
 
@@ -85,12 +92,19 @@ class MainActivity : AudioServiceActivity() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
                 main.post {
                     budsChannel?.invokeMethod("changed", detectBudsPro3(audio))
-                    if (addedDevices?.any { isUsbOutputDevice(it) } == true) {
-                        val channel = spatialChannel ?: return@post
-                        channel.invokeMethod(
-                            "usbBitPerfectChanged",
-                            usbBitPerfectStatus(audio),
-                        )
+                    val addedUsb = addedDevices?.filter { isUsbOutputDevice(it) }.orEmpty()
+                    if (addedUsb.isNotEmpty()) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                            isCarModeActive()
+                        ) {
+                            val outputs = runCatching {
+                                audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                                    .filter { isUsbOutputDevice(it) }
+                            }.getOrElse { emptyList() }
+                            val combined = (outputs + addedUsb).distinctBy { it.id }
+                            clearPreferredIfCarMode(audio, mediaAttributes(), combined)
+                        }
+                        scheduleUsbStatusBroadcast(audio)
                     }
                 }
             }
@@ -102,18 +116,18 @@ class MainActivity : AudioServiceActivity() {
                     if (removedUsb.isNotEmpty()) {
                         val attrs = mediaAttributes()
                         for (dev in removedUsb) {
+                            // Urgent disconnect cleanup: never throttled/swallowed by debounce.
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                                 UsbBitPerfectApi34.clearPreferred(audio, attrs, dev)
                             }
                             if (activeUsbBitPerfectDeviceId == dev.id) {
                                 activeUsbBitPerfectDeviceId = null
                             }
+                            if (activeUsbNativeRateDeviceId == dev.id) {
+                                activeUsbNativeRateDeviceId = null
+                            }
                         }
-                        val channel = spatialChannel ?: return@post
-                        channel.invokeMethod(
-                            "usbBitPerfectChanged",
-                            usbBitPerfectStatus(audio),
-                        )
+                        scheduleUsbStatusBroadcast(audio)
                     }
                 }
             }
@@ -125,12 +139,33 @@ class MainActivity : AudioServiceActivity() {
                 audio,
                 mediaAttributes(),
                 mainExecutor,
-            ) { device, isBitPerfect ->
+            ) { device, modeKey ->
                 val channel = spatialChannel ?: return@registerListener
-                if (!isBitPerfect && activeUsbBitPerfectDeviceId == device.id) {
-                    activeUsbBitPerfectDeviceId = null
-                } else if (isBitPerfect && isUsbOutputDevice(device)) {
-                    activeUsbBitPerfectDeviceId = device.id
+                when (modeKey) {
+                    "bit_perfect" -> {
+                        if (isUsbOutputDevice(device)) {
+                            activeUsbBitPerfectDeviceId = device.id
+                            if (activeUsbNativeRateDeviceId == device.id) {
+                                activeUsbNativeRateDeviceId = null
+                            }
+                        }
+                    }
+                    "native_rate" -> {
+                        if (activeUsbBitPerfectDeviceId == device.id) {
+                            activeUsbBitPerfectDeviceId = null
+                        }
+                        if (isUsbOutputDevice(device)) {
+                            activeUsbNativeRateDeviceId = device.id
+                        }
+                    }
+                    else -> {
+                        if (activeUsbBitPerfectDeviceId == device.id) {
+                            activeUsbBitPerfectDeviceId = null
+                        }
+                        if (activeUsbNativeRateDeviceId == device.id) {
+                            activeUsbNativeRateDeviceId = null
+                        }
+                    }
                 }
                 channel.invokeMethod(
                     "usbBitPerfectChanged",
@@ -243,6 +278,8 @@ class MainActivity : AudioServiceActivity() {
     }
 
     private fun cleanupAudioCallbacks() {
+        pendingUsbStatusDispatch?.let { main.removeCallbacks(it) }
+        pendingUsbStatusDispatch = null
         val mgr = audioManagerRef
         audioDeviceCallback?.let { cb ->
             if (mgr != null) runCatching { mgr.unregisterAudioDeviceCallback(cb) }
@@ -258,6 +295,109 @@ class MainActivity : AudioServiceActivity() {
         budsChannel = null
         spatialChannel?.setMethodCallHandler(null)
         spatialChannel = null
+    }
+
+    private fun scheduleUsbStatusBroadcast(audio: AudioManager) {
+        pendingUsbStatusDispatch?.let { main.removeCallbacks(it) }
+        val task = Runnable {
+            pendingUsbStatusDispatch = null
+            val channel = spatialChannel ?: return@Runnable
+            channel.invokeMethod(
+                "usbBitPerfectChanged",
+                usbBitPerfectStatus(audio),
+            )
+        }
+        pendingUsbStatusDispatch = task
+        main.postDelayed(task, DEVICE_CHANGE_DEBOUNCE_MS)
+    }
+
+    private fun isCarModeActive(): Boolean = runCatching {
+        val uiMode = applicationContext.getSystemService(UI_MODE_SERVICE) as? UiModeManager
+        uiMode?.currentModeType == Configuration.UI_MODE_TYPE_CAR
+    }.getOrDefault(false)
+
+    private fun isMediaTekDevice(): Boolean = runCatching {
+        val socModel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Build.SOC_MODEL.orEmpty()
+        } else {
+            ""
+        }
+        val hardware = Build.HARDWARE.orEmpty()
+        val manufacturer = Build.MANUFACTURER.orEmpty()
+        MEDIATEK_REGEX.containsMatchIn("$hardware $manufacturer $socModel")
+    }.getOrDefault(false)
+
+    private fun isMixerWriteThrottled(nowElapsedMs: Long): Boolean {
+        val last = lastMixerChangeElapsedMs
+        return last >= 0L && (nowElapsedMs - last) in 0L until MIXER_DEBOUNCE_MS
+    }
+
+    private fun updateTrackedIdsFromLive(device: AudioDeviceInfo?, live: Map<String, Any?>) {
+        val mode = live["mixerMode"] as? String
+        if (device == null) {
+            activeUsbBitPerfectDeviceId = null
+            activeUsbNativeRateDeviceId = null
+            return
+        }
+        when (mode) {
+            "bit_perfect" -> {
+                if (live["active"] == true) {
+                    activeUsbBitPerfectDeviceId = device.id
+                    if (activeUsbNativeRateDeviceId == device.id) {
+                        activeUsbNativeRateDeviceId = null
+                    }
+                } else if (activeUsbBitPerfectDeviceId == device.id) {
+                    activeUsbBitPerfectDeviceId = null
+                }
+            }
+            "native_rate" -> {
+                if (activeUsbBitPerfectDeviceId == device.id) {
+                    activeUsbBitPerfectDeviceId = null
+                }
+                activeUsbNativeRateDeviceId = device.id
+            }
+            else -> {
+                if (activeUsbBitPerfectDeviceId == device.id) {
+                    activeUsbBitPerfectDeviceId = null
+                }
+                if (activeUsbNativeRateDeviceId == device.id) {
+                    activeUsbNativeRateDeviceId = null
+                }
+            }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun clearPreferredIfCarMode(
+        audio: AudioManager,
+        attrs: AudioAttributes,
+        devices: List<AudioDeviceInfo>,
+    ): String? {
+        var clearReason: String? = null
+        var wroteAny = false
+        for (dev in devices) {
+            val isTracked = dev.id == activeUsbBitPerfectDeviceId ||
+                dev.id == activeUsbNativeRateDeviceId
+            if (!isTracked && !UsbBitPerfectApi34.hasPreferred(audio, attrs, dev)) {
+                continue
+            }
+            val err = UsbBitPerfectApi34.clearPreferred(audio, attrs, dev)
+            wroteAny = true
+            if (err == null) {
+                if (activeUsbBitPerfectDeviceId == dev.id) {
+                    activeUsbBitPerfectDeviceId = null
+                }
+                if (activeUsbNativeRateDeviceId == dev.id) {
+                    activeUsbNativeRateDeviceId = null
+                }
+            } else if (err == "permission_denied" || clearReason == null) {
+                clearReason = err
+            }
+        }
+        if (wroteAny) {
+            lastMixerChangeElapsedMs = SystemClock.elapsedRealtime()
+        }
+        return clearReason
     }
 
     private fun mediaAttributes(): AudioAttributes = AudioAttributes.Builder()
@@ -286,7 +426,7 @@ class MainActivity : AudioServiceActivity() {
             audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { isUsbOutputDevice(it) }
         }.getOrElse { emptyList() }
         val candidates = if (preferredOutputs.isNotEmpty()) preferredOutputs else allOutputs
-        val trackedId = activeUsbBitPerfectDeviceId
+        val trackedId = activeUsbBitPerfectDeviceId ?: activeUsbNativeRateDeviceId
         if (trackedId != null) {
             candidates.firstOrNull { it.id == trackedId }?.let { return it }
             allOutputs.firstOrNull { it.id == trackedId }?.let { return it }
@@ -295,21 +435,53 @@ class MainActivity : AudioServiceActivity() {
     }
 
     private fun usbBitPerfectStatus(audio: AudioManager): Map<String, Any?> {
+        val carMode = isCarModeActive()
+        val mtk = isMediaTek
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             return baseUsbStatusMap(
                 apiSupported = false,
                 deviceConnected = false,
+                isCarMode = carMode,
+                mediaTekCaution = mtk,
                 reason = "api_unsupported",
             )
         }
+        val attrs = mediaAttributes()
         val device = findUsbOutputDevice(audio)
-        val status = UsbBitPerfectApi34.queryStatus(audio, mediaAttributes(), device)
-        val isActive = status["active"] == true
-        if (isActive && device != null) {
-            activeUsbBitPerfectDeviceId = device.id
-        } else if (!isActive && (device == null || device.id == activeUsbBitPerfectDeviceId)) {
-            activeUsbBitPerfectDeviceId = null
+        if (carMode) {
+            val outputs = runCatching {
+                audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { isUsbOutputDevice(it) }
+            }.getOrElse { emptyList() }
+            val clearErr = clearPreferredIfCarMode(audio, attrs, outputs)
+            val live = UsbBitPerfectApi34.queryStatus(
+                audio = audio,
+                attrs = attrs,
+                device = device,
+                isCarMode = true,
+                mediaTekCaution = mtk,
+            ).toMutableMap()
+            updateTrackedIdsFromLive(device, live)
+            if (live["active"] != true) {
+                live["active"] = false
+                live["mixerMode"] = "none"
+                live["sampleRate"] = null
+                live["encoding"] = null
+                live["encodingCode"] = null
+                live["reason"] = "car_mode_blocked"
+            } else {
+                live["isCarMode"] = true
+                live["reason"] = clearErr ?: "car_mode_blocked"
+            }
+            return live
         }
+        val status = UsbBitPerfectApi34.queryStatus(
+            audio = audio,
+            attrs = attrs,
+            device = device,
+            isCarMode = false,
+            mediaTekCaution = mtk,
+        )
+        updateTrackedIdsFromLive(device, status)
         return status
     }
 
@@ -320,52 +492,169 @@ class MainActivity : AudioServiceActivity() {
         requestedEncoding: String?,
         requestedEncodingCode: Int?,
     ): Map<String, Any?> {
+        val carMode = isCarModeActive()
+        val mtk = isMediaTek
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             return baseUsbStatusMap(
                 apiSupported = false,
                 deviceConnected = false,
+                isCarMode = carMode,
+                mediaTekCaution = mtk,
                 reason = "api_unsupported",
             )
         }
         val attrs = mediaAttributes()
         if (!enabled) {
+            // Urgent disable: never throttled/swallowed by debounce.
             var clearReason: String? = null
             val outputs = runCatching {
                 audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { isUsbOutputDevice(it) }
             }.getOrElse { emptyList() }
+            val clearedIds = mutableSetOf<Int>()
             for (dev in outputs) {
                 val err = UsbBitPerfectApi34.clearPreferred(audio, attrs, dev)
-                if (err == "permission_denied") {
+                if (err == null) {
+                    clearedIds.add(dev.id)
+                } else if (err == "permission_denied") {
                     clearReason = err
-                } else if (err != null && clearReason == null) {
+                } else if (clearReason == null) {
                     clearReason = err
                 }
             }
-            activeUsbBitPerfectDeviceId = null
+            if (outputs.isNotEmpty()) {
+                lastMixerChangeElapsedMs = SystemClock.elapsedRealtime()
+            }
+            val outputIds = outputs.map { it.id }.toSet()
+            // Clear tracked device IDs ONLY when clearPreferred succeeded or the
+            // device is no longer attached, before re-querying live status.
+            activeUsbBitPerfectDeviceId?.let { tracked ->
+                if (tracked in clearedIds || tracked !in outputIds) {
+                    activeUsbBitPerfectDeviceId = null
+                }
+            }
+            activeUsbNativeRateDeviceId?.let { tracked ->
+                if (tracked in clearedIds || tracked !in outputIds) {
+                    activeUsbNativeRateDeviceId = null
+                }
+            }
             val live = usbBitPerfectStatus(audio).toMutableMap()
             if (clearReason != null &&
-                live["reason"] == null &&
-                (clearReason == "permission_denied" || live["active"] == true)
+                (live["reason"] == null ||
+                    clearReason == "permission_denied" ||
+                    live["active"] == true)
             ) {
                 live["reason"] = clearReason
             }
             return live
         }
+        val outputs = runCatching {
+            audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { isUsbOutputDevice(it) }
+        }.getOrElse { emptyList() }
         val device = findUsbOutputDevice(audio)
-        val (reallyActive, status) = UsbBitPerfectApi34.setBitPerfect(
+        if (carMode) {
+            // Urgent Car Mode block/clear: never throttled by debounce.
+            val clearErr = clearPreferredIfCarMode(audio, attrs, outputs)
+            val live = UsbBitPerfectApi34.queryStatus(
+                audio = audio,
+                attrs = attrs,
+                device = device,
+                isCarMode = true,
+                mediaTekCaution = mtk,
+            ).toMutableMap()
+            updateTrackedIdsFromLive(device, live)
+            if (live["active"] != true) {
+                live["active"] = false
+                live["mixerMode"] = "none"
+                live["sampleRate"] = null
+                live["encoding"] = null
+                live["encodingCode"] = null
+                live["reason"] = "car_mode_blocked"
+            } else {
+                live["isCarMode"] = true
+                live["reason"] = clearErr ?: "car_mode_blocked"
+            }
+            return live
+        }
+        if (isMixerWriteThrottled(SystemClock.elapsedRealtime())) {
+            val live = usbBitPerfectStatus(audio).toMutableMap()
+            live["reason"] = "throttled"
+            return live
+        }
+        // Clear any previously tracked *different* USB DAC before applying to the new device.
+        var clearedOther = false
+        if (device != null) {
+            val prevIds = listOfNotNull(
+                activeUsbBitPerfectDeviceId,
+                activeUsbNativeRateDeviceId,
+            ).distinct()
+            for (prevId in prevIds) {
+                if (prevId == device.id) continue
+                val prevDev = outputs.firstOrNull { it.id == prevId }
+                if (prevDev != null) {
+                    val clearErr = UsbBitPerfectApi34.clearPreferred(audio, attrs, prevDev)
+                    clearedOther = true
+                    if (clearErr == null) {
+                        if (activeUsbBitPerfectDeviceId == prevId) {
+                            activeUsbBitPerfectDeviceId = null
+                        }
+                        if (activeUsbNativeRateDeviceId == prevId) {
+                            activeUsbNativeRateDeviceId = null
+                        }
+                    }
+                } else {
+                    if (activeUsbBitPerfectDeviceId == prevId) {
+                        activeUsbBitPerfectDeviceId = null
+                    }
+                    if (activeUsbNativeRateDeviceId == prevId) {
+                        activeUsbNativeRateDeviceId = null
+                    }
+                }
+            }
+        }
+        val result = UsbBitPerfectApi34.setBitPerfect(
             audio = audio,
             attrs = attrs,
             device = device,
             requestedRate = requestedRate,
             requestedEncodingKey = requestedEncoding,
             requestedEncodingCode = requestedEncodingCode,
+            mediaTekCaution = mtk,
         )
-        activeUsbBitPerfectDeviceId = if (reallyActive && device != null) device.id else null
-        return status
+        if (clearedOther || result.wroteMixer) {
+            lastMixerChangeElapsedMs = SystemClock.elapsedRealtime()
+        }
+        if (device != null) {
+            if (result.activeBitPerfect) {
+                activeUsbBitPerfectDeviceId = device.id
+                if (activeUsbNativeRateDeviceId == device.id) {
+                    activeUsbNativeRateDeviceId = null
+                }
+            } else if (result.activeNativeRate) {
+                if (activeUsbBitPerfectDeviceId == device.id) {
+                    activeUsbBitPerfectDeviceId = null
+                }
+                activeUsbNativeRateDeviceId = device.id
+            } else {
+                if (activeUsbBitPerfectDeviceId == device.id) {
+                    activeUsbBitPerfectDeviceId = null
+                }
+                if (activeUsbNativeRateDeviceId == device.id) {
+                    activeUsbNativeRateDeviceId = null
+                }
+            }
+        }
+        return result.status
     }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private object UsbBitPerfectApi34 {
+        data class MixerApplyResult(
+            val activeBitPerfect: Boolean,
+            val activeNativeRate: Boolean,
+            val status: Map<String, Any?>,
+            val wroteMixer: Boolean,
+        )
+
         fun encodingToKey(encoding: Int): String = when (encoding) {
             AudioFormat.ENCODING_PCM_16BIT -> "pcm_16bit"
             AudioFormat.ENCODING_PCM_24BIT_PACKED -> "pcm_24bit_packed"
@@ -436,18 +725,22 @@ class MainActivity : AudioServiceActivity() {
             audio: AudioManager,
             attrs: AudioAttributes,
             executor: Executor,
-            onChanged: (device: AudioDeviceInfo, isBitPerfect: Boolean) -> Unit,
+            onChanged: (device: AudioDeviceInfo, modeKey: String) -> Unit,
         ): Any? {
+            // Parameter 0 (AudioAttributes) and parameter 1 (AudioDeviceInfo) are
+            // @NonNull in android-34/android.jar; parameter 2 (mixer) is @Nullable.
             val listener = AudioManager.OnPreferredMixerAttributesChangedListener { changedAttrs, device, mixer ->
-                if (changedAttrs == null ||
-                    changedAttrs.usage != attrs.usage ||
+                if (changedAttrs.usage != attrs.usage ||
                     changedAttrs.contentType != attrs.contentType
                 ) {
                     return@OnPreferredMixerAttributesChangedListener
                 }
-                val isBitPerfect = mixer != null &&
-                    mixer.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT
-                onChanged(device, isBitPerfect)
+                val modeKey = when (mixer?.mixerBehavior) {
+                    AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT -> "bit_perfect"
+                    AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT -> "native_rate"
+                    else -> "none"
+                }
+                onChanged(device, modeKey)
             }
             return runCatching {
                 audio.addOnPreferredMixerAttributesChangedListener(executor, listener)
@@ -458,6 +751,20 @@ class MainActivity : AudioServiceActivity() {
         fun unregisterListener(audio: AudioManager, listener: Any?) {
             val typed = listener as? AudioManager.OnPreferredMixerAttributesChangedListener ?: return
             runCatching { audio.removeOnPreferredMixerAttributesChangedListener(typed) }
+        }
+
+        fun hasPreferred(
+            audio: AudioManager,
+            attrs: AudioAttributes,
+            device: AudioDeviceInfo,
+        ): Boolean = try {
+            audio.getPreferredMixerAttributes(attrs, device) != null
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Exception) {
+            false
+        } catch (_: LinkageError) {
+            false
         }
 
         fun clearPreferred(audio: AudioManager, attrs: AudioAttributes, device: AudioDeviceInfo): String? {
@@ -476,22 +783,27 @@ class MainActivity : AudioServiceActivity() {
             audio: AudioManager,
             attrs: AudioAttributes,
             device: AudioDeviceInfo?,
+            isCarMode: Boolean,
+            mediaTekCaution: Boolean,
         ): Map<String, Any?> {
             if (device == null) {
                 return baseUsbStatusMap(
                     apiSupported = true,
                     deviceConnected = false,
-                    reason = "no_usb_dac",
+                    isCarMode = isCarMode,
+                    mediaTekCaution = mediaTekCaution,
+                    reason = if (isCarMode) "car_mode_blocked" else "no_usb_dac",
                 )
             }
             val deviceName = device.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-            val supportedList: List<AudioMixerAttributes> = try {
+            val allSupported: List<AudioMixerAttributes> = try {
                 audio.getSupportedMixerAttributes(device)
-                    .filter { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }
             } catch (_: SecurityException) {
                 return baseUsbStatusMap(
                     apiSupported = true,
                     deviceConnected = true,
+                    isCarMode = isCarMode,
+                    mediaTekCaution = mediaTekCaution,
                     deviceId = device.id,
                     deviceName = deviceName,
                     reason = "permission_denied",
@@ -500,6 +812,8 @@ class MainActivity : AudioServiceActivity() {
                 return baseUsbStatusMap(
                     apiSupported = true,
                     deviceConnected = true,
+                    isCarMode = isCarMode,
+                    mediaTekCaution = mediaTekCaution,
                     deviceId = device.id,
                     deviceName = deviceName,
                     reason = "query_failed",
@@ -508,25 +822,38 @@ class MainActivity : AudioServiceActivity() {
                 return baseUsbStatusMap(
                     apiSupported = true,
                     deviceConnected = true,
+                    isCarMode = isCarMode,
+                    mediaTekCaution = mediaTekCaution,
                     deviceId = device.id,
                     deviceName = deviceName,
                     reason = "query_failed",
                 )
             }
-            if (supportedList.isEmpty()) {
+            val bitPerfectList = allSupported
+                .filter { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }
+            val defaultList = allSupported
+                .filter { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT }
+            val bitPerfectSupported = bitPerfectList.isNotEmpty()
+            val nativeRateSupported = defaultList.isNotEmpty()
+            if (!bitPerfectSupported && !nativeRateSupported) {
                 return baseUsbStatusMap(
                     apiSupported = true,
                     deviceConnected = true,
+                    supported = false,
+                    nativeRateSupported = false,
+                    isCarMode = isCarMode,
+                    mediaTekCaution = mediaTekCaution,
                     deviceId = device.id,
                     deviceName = deviceName,
                     reason = "hal_unsupported",
                 )
             }
-            val rates = supportedList
+            val listed = if (bitPerfectSupported) bitPerfectList else defaultList
+            val rates = listed
                 .mapNotNull { it.format.sampleRate.takeIf { r -> r > 0 } }
                 .distinct()
                 .sorted()
-            val encodings = supportedList
+            val encodings = listed
                 .map { encodingToKey(it.format.encoding) }
                 .filter { it != "unknown" }
                 .distinct()
@@ -536,7 +863,10 @@ class MainActivity : AudioServiceActivity() {
                 return baseUsbStatusMap(
                     apiSupported = true,
                     deviceConnected = true,
-                    supported = true,
+                    supported = bitPerfectSupported,
+                    nativeRateSupported = nativeRateSupported,
+                    isCarMode = isCarMode,
+                    mediaTekCaution = mediaTekCaution,
                     deviceId = device.id,
                     deviceName = deviceName,
                     supportedSampleRates = rates,
@@ -547,7 +877,10 @@ class MainActivity : AudioServiceActivity() {
                 return baseUsbStatusMap(
                     apiSupported = true,
                     deviceConnected = true,
-                    supported = true,
+                    supported = bitPerfectSupported,
+                    nativeRateSupported = nativeRateSupported,
+                    isCarMode = isCarMode,
+                    mediaTekCaution = mediaTekCaution,
                     deviceId = device.id,
                     deviceName = deviceName,
                     supportedSampleRates = rates,
@@ -558,7 +891,10 @@ class MainActivity : AudioServiceActivity() {
                 return baseUsbStatusMap(
                     apiSupported = true,
                     deviceConnected = true,
-                    supported = true,
+                    supported = bitPerfectSupported,
+                    nativeRateSupported = nativeRateSupported,
+                    isCarMode = isCarMode,
+                    mediaTekCaution = mediaTekCaution,
                     deviceId = device.id,
                     deviceName = deviceName,
                     supportedSampleRates = rates,
@@ -566,14 +902,31 @@ class MainActivity : AudioServiceActivity() {
                     reason = "query_failed",
                 )
             }
-            val isActive = preferred != null &&
+            val isBitPerfectActive = bitPerfectSupported &&
+                preferred != null &&
                 preferred.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT
-            val activeFormat = if (isActive) preferred?.format else null
+            val isNativeRateActive = !isBitPerfectActive &&
+                preferred != null &&
+                preferred.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT
+            val mixerMode = when {
+                isBitPerfectActive -> "bit_perfect"
+                isNativeRateActive -> "native_rate"
+                else -> "none"
+            }
+            val activeFormat = if (isBitPerfectActive || isNativeRateActive) {
+                preferred?.format
+            } else {
+                null
+            }
             return mapOf(
                 "apiSupported" to true,
                 "deviceConnected" to true,
-                "supported" to true,
-                "active" to isActive,
+                "supported" to bitPerfectSupported,
+                "active" to isBitPerfectActive,
+                "mixerMode" to mixerMode,
+                "nativeRateSupported" to nativeRateSupported,
+                "isCarMode" to isCarMode,
+                "mediaTekCaution" to mediaTekCaution,
                 "deviceId" to device.id,
                 "deviceName" to deviceName,
                 "sampleRate" to activeFormat?.sampleRate?.takeIf { it > 0 },
@@ -581,7 +934,7 @@ class MainActivity : AudioServiceActivity() {
                 "encodingCode" to activeFormat?.encoding,
                 "supportedSampleRates" to rates,
                 "supportedEncodings" to encodings,
-                "reason" to null,
+                "reason" to if (!bitPerfectSupported) "hal_unsupported" else null,
             )
         }
 
@@ -592,85 +945,266 @@ class MainActivity : AudioServiceActivity() {
             requestedRate: Int?,
             requestedEncodingKey: String?,
             requestedEncodingCode: Int?,
-        ): Pair<Boolean, Map<String, Any?>> {
+            mediaTekCaution: Boolean,
+        ): MixerApplyResult {
             if (device == null) {
-                return Pair(false, queryStatus(audio, attrs, null))
+                return MixerApplyResult(
+                    activeBitPerfect = false,
+                    activeNativeRate = false,
+                    status = queryStatus(audio, attrs, null, isCarMode = false, mediaTekCaution = mediaTekCaution),
+                    wroteMixer = false,
+                )
             }
             val deviceName = device.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-            val candidates: List<AudioMixerAttributes> = try {
+            val allSupported: List<AudioMixerAttributes> = try {
                 audio.getSupportedMixerAttributes(device)
-                    .filter { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }
             } catch (_: SecurityException) {
-                return Pair(
-                    false,
-                    baseUsbStatusMap(
+                return MixerApplyResult(
+                    activeBitPerfect = false,
+                    activeNativeRate = false,
+                    status = baseUsbStatusMap(
                         apiSupported = true,
                         deviceConnected = true,
+                        mediaTekCaution = mediaTekCaution,
                         deviceId = device.id,
                         deviceName = deviceName,
                         reason = "permission_denied",
                     ),
+                    wroteMixer = false,
                 )
             } catch (_: Exception) {
-                return Pair(
-                    false,
-                    baseUsbStatusMap(
+                return MixerApplyResult(
+                    activeBitPerfect = false,
+                    activeNativeRate = false,
+                    status = baseUsbStatusMap(
                         apiSupported = true,
                         deviceConnected = true,
+                        mediaTekCaution = mediaTekCaution,
                         deviceId = device.id,
                         deviceName = deviceName,
                         reason = "query_failed",
                     ),
+                    wroteMixer = false,
                 )
             } catch (_: LinkageError) {
-                return Pair(
-                    false,
-                    baseUsbStatusMap(
+                return MixerApplyResult(
+                    activeBitPerfect = false,
+                    activeNativeRate = false,
+                    status = baseUsbStatusMap(
                         apiSupported = true,
                         deviceConnected = true,
+                        mediaTekCaution = mediaTekCaution,
                         deviceId = device.id,
                         deviceName = deviceName,
                         reason = "query_failed",
                     ),
+                    wroteMixer = false,
                 )
             }
-            if (candidates.isEmpty()) {
-                clearPreferred(audio, attrs, device)
-                return Pair(false, queryStatus(audio, attrs, device))
-            }
+            val bitPerfectCandidates = allSupported
+                .filter { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }
+            val defaultCandidates = allSupported
+                .filter { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT }
             val reqEnc = requestedEncodingCode ?: keyToEncoding(requestedEncodingKey)
-            val chosen = selectMixer(candidates, requestedRate, reqEnc)
-                ?: return Pair(false, queryStatus(audio, attrs, device))
+
+            if (bitPerfectCandidates.isEmpty()) {
+                // Fallback strictly when zero BIT_PERFECT candidates exist and
+                // MIXER_BEHAVIOR_DEFAULT candidates match the requested native rate.
+                if (defaultCandidates.isNotEmpty()) {
+                    val nativePool = if (requestedRate != null) {
+                        defaultCandidates.filter { it.format.sampleRate == requestedRate }
+                    } else {
+                        defaultCandidates
+                    }
+                    val chosenDefault = selectMixer(nativePool, requestedRate, reqEnc)
+                    if (chosenDefault != null) {
+                        val ok = try {
+                            audio.setPreferredMixerAttributes(attrs, device, chosenDefault)
+                        } catch (_: SecurityException) {
+                            val live = queryStatus(
+                                audio,
+                                attrs,
+                                device,
+                                isCarMode = false,
+                                mediaTekCaution = mediaTekCaution,
+                            ).toMutableMap()
+                            live["active"] = false
+                            live["supported"] = false
+                            live["reason"] = "permission_denied"
+                            return MixerApplyResult(
+                                activeBitPerfect = false,
+                                activeNativeRate = live["mixerMode"] == "native_rate",
+                                status = live,
+                                wroteMixer = true,
+                            )
+                        } catch (_: Exception) {
+                            val live = queryStatus(
+                                audio,
+                                attrs,
+                                device,
+                                isCarMode = false,
+                                mediaTekCaution = mediaTekCaution,
+                            ).toMutableMap()
+                            live["active"] = false
+                            live["supported"] = false
+                            live["reason"] = "set_failed"
+                            return MixerApplyResult(
+                                activeBitPerfect = false,
+                                activeNativeRate = live["mixerMode"] == "native_rate",
+                                status = live,
+                                wroteMixer = true,
+                            )
+                        } catch (_: LinkageError) {
+                            val live = queryStatus(
+                                audio,
+                                attrs,
+                                device,
+                                isCarMode = false,
+                                mediaTekCaution = mediaTekCaution,
+                            ).toMutableMap()
+                            live["active"] = false
+                            live["supported"] = false
+                            live["reason"] = "set_failed"
+                            return MixerApplyResult(
+                                activeBitPerfect = false,
+                                activeNativeRate = live["mixerMode"] == "native_rate",
+                                status = live,
+                                wroteMixer = true,
+                            )
+                        }
+                        val live = queryStatus(
+                            audio,
+                            attrs,
+                            device,
+                            isCarMode = false,
+                            mediaTekCaution = mediaTekCaution,
+                        ).toMutableMap()
+                        // Critical safety invariant: MIXER_BEHAVIOR_DEFAULT never sets
+                        // active=true or supported=true and never triggers DSP bypass.
+                        live["active"] = false
+                        live["supported"] = false
+                        if (!ok || live["mixerMode"] != "native_rate") {
+                            live["reason"] = "set_failed"
+                        }
+                        return MixerApplyResult(
+                            activeBitPerfect = false,
+                            activeNativeRate = live["mixerMode"] == "native_rate",
+                            status = live,
+                            wroteMixer = true,
+                        )
+                    }
+                }
+                val wrote = if (hasPreferred(audio, attrs, device)) {
+                    clearPreferred(audio, attrs, device)
+                    true
+                } else {
+                    false
+                }
+                return MixerApplyResult(
+                    activeBitPerfect = false,
+                    activeNativeRate = false,
+                    status = queryStatus(
+                        audio,
+                        attrs,
+                        device,
+                        isCarMode = false,
+                        mediaTekCaution = mediaTekCaution,
+                    ),
+                    wroteMixer = wrote,
+                )
+            }
+
+            val chosen = selectMixer(bitPerfectCandidates, requestedRate, reqEnc)
+                ?: return MixerApplyResult(
+                    activeBitPerfect = false,
+                    activeNativeRate = false,
+                    status = queryStatus(
+                        audio,
+                        attrs,
+                        device,
+                        isCarMode = false,
+                        mediaTekCaution = mediaTekCaution,
+                    ),
+                    wroteMixer = false,
+                )
             val ok = try {
                 audio.setPreferredMixerAttributes(attrs, device, chosen)
             } catch (_: SecurityException) {
-                val live = queryStatus(audio, attrs, device).toMutableMap()
+                val live = queryStatus(
+                    audio,
+                    attrs,
+                    device,
+                    isCarMode = false,
+                    mediaTekCaution = mediaTekCaution,
+                ).toMutableMap()
                 if (live["reason"] == null) {
                     live["reason"] = "permission_denied"
                 }
-                return Pair(live["active"] == true, live)
+                return MixerApplyResult(
+                    activeBitPerfect = live["active"] == true,
+                    activeNativeRate = live["mixerMode"] == "native_rate",
+                    status = live,
+                    wroteMixer = true,
+                )
             } catch (_: Exception) {
-                val live = queryStatus(audio, attrs, device).toMutableMap()
+                val live = queryStatus(
+                    audio,
+                    attrs,
+                    device,
+                    isCarMode = false,
+                    mediaTekCaution = mediaTekCaution,
+                ).toMutableMap()
                 if (live["reason"] == null) {
                     live["reason"] = "set_failed"
                 }
-                return Pair(live["active"] == true, live)
+                return MixerApplyResult(
+                    activeBitPerfect = live["active"] == true,
+                    activeNativeRate = live["mixerMode"] == "native_rate",
+                    status = live,
+                    wroteMixer = true,
+                )
             } catch (_: LinkageError) {
-                val live = queryStatus(audio, attrs, device).toMutableMap()
+                val live = queryStatus(
+                    audio,
+                    attrs,
+                    device,
+                    isCarMode = false,
+                    mediaTekCaution = mediaTekCaution,
+                ).toMutableMap()
                 if (live["reason"] == null) {
                     live["reason"] = "set_failed"
                 }
-                return Pair(live["active"] == true, live)
+                return MixerApplyResult(
+                    activeBitPerfect = live["active"] == true,
+                    activeNativeRate = live["mixerMode"] == "native_rate",
+                    status = live,
+                    wroteMixer = true,
+                )
             }
-            val live = queryStatus(audio, attrs, device).toMutableMap()
+            val live = queryStatus(
+                audio,
+                attrs,
+                device,
+                isCarMode = false,
+                mediaTekCaution = mediaTekCaution,
+            ).toMutableMap()
             if ((!ok || live["active"] != true) && live["reason"] == null) {
                 live["reason"] = "set_failed"
             }
-            return Pair(live["active"] == true, live)
+            return MixerApplyResult(
+                activeBitPerfect = live["active"] == true,
+                activeNativeRate = live["mixerMode"] == "native_rate",
+                status = live,
+                wroteMixer = true,
+            )
         }
     }
 
     private companion object {
+        const val MIXER_DEBOUNCE_MS = 600L
+        const val DEVICE_CHANGE_DEBOUNCE_MS = 300L
+        val MEDIATEK_REGEX = Regex("mediatek|mtk|\\bmt\\d{4}", RegexOption.IGNORE_CASE)
+
         fun parseSafeIntArg(raw: Any?): Int? = when (raw) {
             is Int -> raw
             is Long -> if (raw in Int.MIN_VALUE..Int.MAX_VALUE) raw.toInt() else null
@@ -695,6 +1229,10 @@ class MainActivity : AudioServiceActivity() {
             deviceConnected: Boolean,
             supported: Boolean = false,
             active: Boolean = false,
+            mixerMode: String = "none",
+            nativeRateSupported: Boolean = false,
+            isCarMode: Boolean = false,
+            mediaTekCaution: Boolean = false,
             deviceId: Int? = null,
             deviceName: String? = null,
             supportedSampleRates: List<Int> = emptyList(),
@@ -705,6 +1243,10 @@ class MainActivity : AudioServiceActivity() {
             "deviceConnected" to deviceConnected,
             "supported" to supported,
             "active" to active,
+            "mixerMode" to mixerMode,
+            "nativeRateSupported" to nativeRateSupported,
+            "isCarMode" to isCarMode,
+            "mediaTekCaution" to mediaTekCaution,
             "deviceId" to deviceId,
             "deviceName" to deviceName,
             "sampleRate" to null,
