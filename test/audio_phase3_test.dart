@@ -465,6 +465,7 @@ void main() {
       final engaged = await AndroidSpatial.setUsbBitPerfect(
         enabled: true,
         sampleRate: 48000,
+        channels: 2,
         encoding: 'PCM_24BIT_PACKED',
       );
       expect(engaged.isEngaged, isTrue);
@@ -472,6 +473,7 @@ void main() {
       expect(calls.last.arguments, {
         'enabled': true,
         'sampleRate': 48000,
+        'channels': 2,
         'encoding': 'pcm_24bit_packed',
       });
 
@@ -1349,6 +1351,27 @@ void main() {
       expect(preampEvents.last, expectedPreamp);
       expect(a.state.volume, closeTo(expectedVol, 0.01));
     });
+
+    for (final fade in [true, false]) {
+      test('pending Wi-Fi lossless preload keeps buffer during rapid skip fade=$fade', () async {
+        final a = _FakePlayer();
+        final b = _FakePlayer();
+        final engine = PlayerEngine(playerA: a, playerB: b);
+        addTearDown(engine.dispose);
+        const duration = Duration(seconds: 2);
+        await engine.openDirect(Uri.parse('https://example.com/a'));
+        await engine.preloadNext(Uri.parse('https://example.com/b'));
+        expect(await engine.crossfadeToPreloaded(duration), isA<EngineSuccess>());
+        expect(await engine.preloadNext(Uri.parse('https://example.com/c'),
+            isWifi: true, isLosslessOrHiRes: true), isTrue);
+        final result = fade
+            ? await engine.crossfadeToPreloaded(duration)
+            : await engine.activatePreloaded();
+        expect(result, isA<EngineSuccess>());
+        expect(b.native.properties['demuxer-max-bytes'], '25165824');
+        expect(b.native.properties['cache-secs'], '45');
+      });
+    }
 
     test(
         'REPRO C: setUsbBitPerfectActive(true) mid-crossfade cancels fade, clears af on both players, stops outgoing player, and restores userVolume',

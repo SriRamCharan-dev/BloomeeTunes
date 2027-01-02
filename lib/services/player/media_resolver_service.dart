@@ -182,8 +182,8 @@ class MediaResolverService {
         _resolveAlternateStreamFn = resolveAlternateStreamFn,
         _isStrongMatchFn = isStrongMatchFn,
         _clock = clock ?? DateTime.now,
-        _crossPluginUpgradeBudget =
-            crossPluginUpgradeBudget ?? MediaResolverService.crossPluginUpgradeBudget,
+        _crossPluginUpgradeBudget = crossPluginUpgradeBudget ??
+            MediaResolverService.crossPluginUpgradeBudget,
         _totalResolutionBudget =
             totalResolutionBudget ?? MediaResolverService.totalResolutionBudget;
 
@@ -227,7 +227,12 @@ class MediaResolverService {
 
   void resetAdaptiveQuality() => _adaptiveQuality.reset();
 
+  NetworkRouteType? _lastRoute;
   void onNetworkRouteChanged(NetworkRouteType route) {
+    if (_lastRoute != route) {
+      _lastRoute = route;
+      invalidate();
+    }
     _adaptiveQuality.onNetworkRoute(route);
   }
 
@@ -683,7 +688,8 @@ class MediaResolverService {
       }
       final alreadyHiRes = (baseSource.sourceBits ?? 0) >= 24 &&
           (baseSource.sourceRate ?? 0) > 48000;
-      if (wifiPreference == AudioStreamQualityPreference.hiRes && alreadyHiRes) {
+      if (wifiPreference == AudioStreamQualityPreference.hiRes &&
+          alreadyHiRes) {
         return baseSource;
       }
     }

@@ -105,7 +105,10 @@ class _Repositories extends PluginRepositoryService {
   @override
   Future<int> ensureRepositoryUrls(Iterable<String> urls) async => 0;
   @override
-  Future<PluginRepositoryModel> fetchRepository(String url) async =>
+  Future<PluginRepositoryModel> fetchRepository(String url,
+          {Duration timeout = PluginRepositoryService.defaultTimeout,
+          int maxRetries = PluginRepositoryService.defaultMaxRetries,
+          http.Client? client}) async =>
       PluginRepositoryModel(
           url: url,
           schemaVersion: '1',

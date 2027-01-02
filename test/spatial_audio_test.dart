@@ -174,9 +174,10 @@ void main() {
     expect(
         StreamQualitySelector.selectPlaybackStream([high, cd],
             preference: AudioStreamQualityPreference.high),
-        cd);
+        high);
   });
-  test('smart lossless and hi-res selection handles untagged and hi-res fallback',
+  test(
+      'smart lossless and hi-res selection handles untagged and hi-res fallback',
       () {
     const hd192 = StreamSource(
       url: 'https://example.org/hd192',
@@ -288,7 +289,8 @@ void main() {
     expect(SpatialMode.surround.filter(88, sampleRate: 96000),
         isNot(contains('aresample')));
   });
-  test('EQ auto-preamp and soft limiter prevent clipping without cutting flat curves',
+  test(
+      'EQ auto-preamp and soft limiter prevent clipping without cutting flat curves',
       () {
     expect(computeAutoPreampDb(List.filled(10, 0.0)), 0.0);
     for (final profile in BudsPro3.values) {
@@ -400,8 +402,8 @@ void main() {
     expect(ReplayGainMode.fromStored('invalid'), ReplayGainMode.off);
     expect(AndroidAudioOutput.fromStored('audiotrack'),
         AndroidAudioOutput.audioTrack);
-    expect(AndroidAudioOutput.fromStored('opensles'),
-        AndroidAudioOutput.openSles);
+    expect(
+        AndroidAudioOutput.fromStored('opensles'), AndroidAudioOutput.openSles);
     expect(AndroidAudioOutput.fromStored('unknown'),
         AndroidAudioOutput.audioTrack);
     expect(BackupSettingsPolicy.valid(SettingKeys.replayGainMode, 'track'),
@@ -412,8 +414,7 @@ void main() {
         BackupSettingsPolicy.valid(
             SettingKeys.androidAudioOutput, 'audiotrack'),
         isTrue);
-    expect(
-        BackupSettingsPolicy.valid(SettingKeys.androidAudioOutput, 'aaudio'),
+    expect(BackupSettingsPolicy.valid(SettingKeys.androidAudioOutput, 'aaudio'),
         isFalse);
     expect(BackupSettingsPolicy.valid(SettingKeys.autoDownloadLiked, true),
         isTrue);

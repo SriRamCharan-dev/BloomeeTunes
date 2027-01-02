@@ -390,8 +390,9 @@ class PlayerEngine {
   ReplayGainFallbackLevel get replayGainFallback => _replayGainFallback;
   AndroidAudioOutput get androidAudioOutput => _androidAudioOutput;
   bool get usesFilterLimiter => _useFilterLimiter && !_filterLimiterUnavailable;
-  double get eqPreampDb =>
-      (_eqEnabled && !_usbBitPerfectActive) ? computeAutoPreampDb(_eqBandGains()) : 0.0;
+  double get eqPreampDb => (_eqEnabled && !_usbBitPerfectActive)
+      ? computeAutoPreampDb(_eqBandGains())
+      : 0.0;
 
   List<double> _eqBandGains() =>
       _eqBands.map((b) => b.gain).toList(growable: false);
@@ -399,10 +400,11 @@ class PlayerEngine {
   bool _usingFilterPreampFor(Player player) =>
       usesFilterLimiter && !_bypassesProcessing(player);
 
-  double _preampDbFor(Player player) =>
-      (_eqEnabled && !_usingFilterPreampFor(player) && !_bypassesProcessing(player))
-          ? computeAutoPreampDb(_eqBandGains())
-          : 0.0;
+  double _preampDbFor(Player player) => (_eqEnabled &&
+          !_usingFilterPreampFor(player) &&
+          !_bypassesProcessing(player))
+      ? computeAutoPreampDb(_eqBandGains())
+      : 0.0;
 
   double _effectiveVolumeFor(Player player, double userVol) {
     final clamped = userVol.clamp(0.0, 1.0);
@@ -412,10 +414,9 @@ class PlayerEngine {
 
   Future<void> _setNativeVolume(Player player, double userVol) async {
     final preampDb = _preampDbFor(player);
-    final target = (userVol.clamp(0.0, 1.0) *
-            100.0 *
-            preampVolumeMultiplier(preampDb))
-        .clamp(0.0, 100.0);
+    final target =
+        (userVol.clamp(0.0, 1.0) * 100.0 * preampVolumeMultiplier(preampDb))
+            .clamp(0.0, 100.0);
     final previous = _lastAppliedPreampDb[player];
     // Keep any prior non-zero marker until a restore to 0 dB completes so a
     // stale attenuated volume echo from libmpv cannot drag the UI slider down.
@@ -725,6 +726,7 @@ class PlayerEngine {
   Future<void> setAutoGapless(bool enabled) async {
     if (_disposed) return;
     _autoGapless = enabled;
+    if (!enabled && hasAlbumNext) await cancelAlbumNext();
   }
 
   Future<void> setResamplerQuality(ResamplerQuality quality) async {
@@ -1343,7 +1345,8 @@ class PlayerEngine {
   final BehaviorSubject<double> _speedSubject = BehaviorSubject.seeded(1.0);
   final BehaviorSubject<SourceAudioInfo?> _sourceInfoSubject =
       BehaviorSubject.seeded(null);
-  final BehaviorSubject<double> _eqPreampDbSubject = BehaviorSubject.seeded(0.0);
+  final BehaviorSubject<double> _eqPreampDbSubject =
+      BehaviorSubject.seeded(0.0);
   Timer? _sourceInfoTimer;
   Timer? _sourceInfoDebounceTimer;
   int _sourceInfoProbeIndex = 0;
@@ -1505,6 +1508,21 @@ class PlayerEngine {
           .switchMap((p) => p.stream.completed)
           .listen((completed) {
         if (completed && _hasMedia && !_disposed && !_crossfadeTriggered) {
+          // mpv may report end-file before playlist-playing-pos. Let the
+          // playlist drive advancement, falling back if the next item stalls.
+          if (hasAlbumNext) {
+            final pending = _albumNext;
+            _albumDeadline?.cancel();
+            _albumDeadline = Timer(const Duration(milliseconds: 350), () {
+              if (!_disposed &&
+                  identical(pending, _albumNext) &&
+                  !_albumAdvanced) {
+                _albumAdvanced = true;
+                _handleCompletion();
+              }
+            });
+            return;
+          }
           final pos = recoveryPosition;
           final dur = _durationSubject.value;
           final endedEarly =
@@ -1744,8 +1762,10 @@ class PlayerEngine {
     _watchdog.stop();
     ++_preloadEpoch;
     _standbyOpenOwner = null;
-    _lastPlaybackPosition = initialPosition ?? Duration.zero;
     final gen = ++_generation;
+    if (hasAlbumNext) await cancelAlbumNext();
+    if (_disposed || _generation != gen) return EngineCanceled();
+    _lastPlaybackPosition = initialPosition ?? Duration.zero;
     _nativeDiagnostics.remove(_active);
     _clearSourceInfo();
     _playerSourceHints[_active] = (bits: sourceBits, rate: sourceRate);
@@ -1796,10 +1816,15 @@ class PlayerEngine {
   }
 
   Future<EngineResult> activatePreloaded({bool autoPlay = true}) async {
+    if (hasAlbumNext) return _adoptAlbumNext(autoPlay);
     if (_disposed || !_standbyPreloaded || _preloadedNextUri == null) {
       if (_pendingPreloadUri != null) {
         final uri = _pendingPreloadUri!;
         final headers = _pendingPreloadHeaders;
+        final lossless = _pendingPreloadLossless;
+        final wifi = _pendingPreloadWifi;
+        _pendingPreloadLossless = false;
+        _pendingPreloadWifi = false;
         final bits = _pendingPreloadSourceBits;
         final rate = _pendingPreloadSourceRate;
         _pendingPreloadUri = null;
@@ -1809,6 +1834,8 @@ class PlayerEngine {
         return openDirect(
           uri,
           httpHeaders: headers,
+          isLosslessOrHiRes: lossless,
+          isWifi: wifi,
           autoPlay: autoPlay,
           sourceBits: bits,
           sourceRate: rate,
@@ -1891,6 +1918,10 @@ class PlayerEngine {
       if (_pendingPreloadUri != null) {
         final uri = _pendingPreloadUri!;
         final headers = _pendingPreloadHeaders;
+        final lossless = _pendingPreloadLossless;
+        final wifi = _pendingPreloadWifi;
+        _pendingPreloadLossless = false;
+        _pendingPreloadWifi = false;
         final bits = _pendingPreloadSourceBits;
         final rate = _pendingPreloadSourceRate;
         _pendingPreloadUri = null;
@@ -1900,6 +1931,8 @@ class PlayerEngine {
         return openDirect(
           uri,
           httpHeaders: headers,
+          isLosslessOrHiRes: lossless,
+          isWifi: wifi,
           autoPlay: true,
           sourceBits: bits,
           sourceRate: rate,
@@ -2042,6 +2075,7 @@ class PlayerEngine {
   }
 
   Future<void> stop({bool keepLoadingState = false}) async {
+    if (hasAlbumNext) await cancelAlbumNext();
     if (_disposed) return;
     _switchingTrack = false;
     _lastPlaybackPosition = Duration.zero;
@@ -2142,11 +2176,107 @@ class PlayerEngine {
 
   Future<void> setLoopMode(LoopMode mode) async {
     if (_disposed) return;
+    if (mode == LoopMode.one && hasAlbumNext) await cancelAlbumNext();
     _loopMode = mode;
     final mpvMode =
         mode == LoopMode.one ? PlaylistMode.single : PlaylistMode.none;
     await Future.wait(
         [_playerA.setPlaylistMode(mpvMode), _playerB.setPlaylistMode(mpvMode)]);
+  }
+
+  // Queue adjacent album tracks on the current mpv instance. Playlist index
+  // events are the handoff signal, so the audio device stays open at EOF.
+  Media? _albumNext;
+  StreamSubscription<Playlist>? _albumEvents;
+  bool _albumAdvanced = false;
+  Timer? _albumDeadline;
+  bool get hasAlbumNext => _albumNext != null;
+  bool get albumHandoffStarted => hasAlbumNext && _albumAdvanced;
+
+  Future<void> cancelAlbumNext() async {
+    final media = _albumNext;
+    _albumDeadline?.cancel();
+    _albumNext = null;
+    _albumAdvanced = false;
+    unawaited(_albumEvents?.cancel());
+    _albumEvents = null;
+    if (media == null || _disposed) return;
+    final player = _active;
+    final list = player.state.playlist;
+    if (list.medias.length == 2 && identical(list.medias.last, media)) {
+      try {
+        await player.remove(list.index == 1 ? 0 : 1);
+      } catch (error) {
+        log('Album queue removal failed: $error', name: 'PlayerEngine');
+      }
+    }
+  }
+
+  Future<bool> queueAlbumNext(Uri uri,
+      {Map<String, String>? headers, int? bits, int? rate}) async {
+    if (_disposed ||
+        !_hasMedia ||
+        _isTransitioning ||
+        _switchingTrack ||
+        suspendsPreload ||
+        !_autoGapless ||
+        _loopMode == LoopMode.one ||
+        _albumNext != null ||
+        _active.state.playlist.medias.length != 1 ||
+        _active.platform is! NativePlayer ||
+        _active.state.completed) return false;
+    final player = _active;
+    final media = Media(uri.toString(), httpHeaders: headers);
+    _albumNext = media;
+    _albumEvents = player.stream.playlist.listen((list) {
+      if (_disposed ||
+          !identical(_albumNext, media) ||
+          _albumAdvanced ||
+          player != _active ||
+          list.index != 1 ||
+          list.medias.length != 2 ||
+          !identical(list.medias.last, media)) return;
+      _albumAdvanced = true;
+      _handleCompletion();
+    });
+    try {
+      await player.add(media);
+      if (!identical(_albumNext, media)) return false;
+      _pendingPreloadSourceBits = bits;
+      _pendingPreloadSourceRate = rate;
+      return true;
+    } catch (error) {
+      if (identical(_albumNext, media)) await cancelAlbumNext();
+      return false;
+    }
+  }
+
+  Future<EngineResult> _adoptAlbumNext(bool autoPlay) async {
+    final player = _active;
+    final media = _albumNext!;
+    try {
+      if (player.state.playlist.index == 0) {
+        _albumAdvanced = true;
+        await player.jump(1);
+      }
+      if (_disposed || player != _active || !identical(media, _albumNext))
+        return EngineCanceled();
+      _playerSourceHints[player] =
+          (bits: _pendingPreloadSourceBits, rate: _pendingPreloadSourceRate);
+      await cancelAlbumNext();
+      if (_disposed || player != _active) return EngineCanceled();
+      _crossfadeTriggered = false;
+      _lastPlaybackPosition = player.state.position;
+      _suppressIdleUntilMediaLoads = false;
+      _clearSourceInfo();
+      _scheduleSourceInfoProbes();
+      if (!autoPlay) await player.pause();
+      _deriveState();
+      return EngineSuccess();
+    } catch (error) {
+      await cancelAlbumNext();
+      return EngineFailure(error.toString());
+    }
   }
 
   Future<bool> preloadNext(Uri uri,
@@ -2237,6 +2367,7 @@ class PlayerEngine {
   }
 
   Future<void> clearPreload() async {
+    if (hasAlbumNext) await cancelAlbumNext();
     ++_preloadEpoch;
     _standbyOpenOwner = null;
     _preloadedNextUri = null;
@@ -2251,7 +2382,8 @@ class PlayerEngine {
     if (!_isTransitioning && !_switchingTrack) await _stopPlayer(_standby);
   }
 
-  bool get isPreloaded => _standbyPreloaded || _pendingPreloadUri != null;
+  bool get isPreloaded =>
+      hasAlbumNext || _standbyPreloaded || _pendingPreloadUri != null;
 
   // ── Equalizer ──────────────────────────────────────────────────────────────
 
@@ -2441,10 +2573,9 @@ class PlayerEngine {
 
             // 3. Only disable filter limiter/volume when stripping them succeeds.
             if (!applied && initialLimiter && _eqEnabled) {
-              final floatAttempts =
-                  !_floatFormatUnavailable && hasActiveBand
-                      ? [true, false]
-                      : [false];
+              final floatAttempts = !_floatFormatUnavailable && hasActiveBand
+                  ? [true, false]
+                  : [false];
               for (final useFloat in floatAttempts) {
                 if (!isCurrent()) return;
                 final eqNoLimiter =
@@ -2491,7 +2622,8 @@ class PlayerEngine {
         if (!isCurrent() || _usbBitPerfectActive) return;
         final desiredPreamp = _preampDbFor(player);
         _eqPreampDbSubject.add(eqPreampDb);
-        if (!_isTransitioning && _lastAppliedPreampDb[player] != desiredPreamp) {
+        if (!_isTransitioning &&
+            _lastAppliedPreampDb[player] != desiredPreamp) {
           await _setNativeVolume(player, _userVolume);
         }
       } catch (e) {
@@ -2517,6 +2649,8 @@ class PlayerEngine {
     _fadeCleanupTimer?.cancel();
     _fadeOutCleanupTimer?.cancel();
     _eqApplyDebounceTimer?.cancel();
+    _albumDeadline?.cancel();
+    await _albumEvents?.cancel();
     _sourceInfoTimer?.cancel();
     _sourceInfoDebounceTimer?.cancel();
     _isTransitioning = false;

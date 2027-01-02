@@ -218,14 +218,14 @@ class UsbBitPerfectStatus {
     if (!deviceConnected) return 'No bit-perfect USB DAC detected';
     if (isNativeRateActive) {
       final rate = _formatSampleRate(sampleRate);
-      final prefix =
-          supported ? 'Bit-perfect off' : 'Bit-perfect unsupported';
+      final prefix = supported ? 'Bit-perfect off' : 'Bit-perfect unsupported';
       return rate != null
           ? '$prefix · Native $rate mixer active'
           : '$prefix · Native-rate mixer active';
     }
     if (!supported) {
-      if (reason == 'query_failed') return 'Could not query USB DAC mixer modes';
+      if (reason == 'query_failed')
+        return 'Could not query USB DAC mixer modes';
       if (reason == 'set_failed') {
         return 'USB DAC refused native-rate mixer mode';
       }
@@ -236,9 +236,8 @@ class UsbBitPerfectStatus {
     if (isEngaged) {
       final rate = _formatSampleRate(sampleRate);
       final enc = _formatEncoding(encoding);
-      final name = deviceName != null && deviceName!.isNotEmpty
-          ? ' · $deviceName'
-          : '';
+      final name =
+          deviceName != null && deviceName!.isNotEmpty ? ' · $deviceName' : '';
       if (rate != null && enc != null) {
         return 'Active at $rate ($enc)$name';
       }
@@ -456,16 +455,19 @@ class AndroidSpatial {
   static Future<UsbBitPerfectStatus> setUsbBitPerfect({
     required bool enabled,
     int? sampleRate,
+    int? channels,
     String? encoding,
   }) async {
     try {
       final args = <String, Object?>{
         'enabled': enabled,
+        if (channels != null) 'channels': channels,
         if (sampleRate != null && sampleRate > 0) 'sampleRate': sampleRate,
         if (encoding != null && encoding.trim().isNotEmpty)
           'encoding': encoding.trim().toLowerCase(),
       };
-      final raw = await _channel.invokeMethod<Object?>('setUsbBitPerfect', args);
+      final raw =
+          await _channel.invokeMethod<Object?>('setUsbBitPerfect', args);
       if (raw is! Map<Object?, Object?>) return UsbBitPerfectStatus.unsupported;
       return UsbBitPerfectStatus.fromMap(raw);
     } on PlatformException {

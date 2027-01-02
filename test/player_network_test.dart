@@ -2,6 +2,7 @@
 // ignore_for_file: invalid_use_of_protected_member
 
 import 'dart:async';
+import 'package:Bloomee/services/player/stream_quality_selector.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -173,6 +174,41 @@ void main() {
           : null);
   final canRun = library != null && File(library).existsSync();
 
+  testWidgets(
+      'handoff detaches in-flight work and a late result cannot evict the new route',
+      (tester) async {
+    final db = Completer<Isar>().future;
+    final plugin = _ControlledPlugin();
+    var route = NetworkRouteType.wifi;
+    final resolver = MediaResolverService(
+        downloadDao: _NoDownloads(db),
+        settingsDao: _QualitySettings(db),
+        networkRouteProvider: () async => route,
+        pluginService: plugin);
+    final song = _song('content-resolver.example::handoff');
+    resolver.onNetworkRouteChanged(route);
+    final wifi = resolver.resolve(song);
+    await tester.pump();
+    route = NetworkRouteType.mobile;
+    resolver.onNetworkRouteChanged(route);
+    final mobile = resolver.resolve(song);
+    await tester.pump();
+    expect(plugin.requests, hasLength(2));
+    plugin.requests.first.complete(const PluginResponse.streams([
+      StreamSource(
+          url: 'https://example.com/old', quality: Quality.high, format: 'mp3')
+    ]));
+    await tester.pump();
+    await wifi;
+    expect(identical(resolver.resolve(song), mobile), isTrue);
+    plugin.requests.last.complete(const PluginResponse.streams([
+      StreamSource(
+          url: 'https://example.com/new', quality: Quality.high, format: 'mp3')
+    ]));
+    await tester.pump();
+    expect((await mobile).uri.path, '/new');
+  });
+
   testWidgets('a caller timeout and retry share the pending stream extraction',
       (tester) async {
     final db = Completer<Isar>().future;
@@ -180,6 +216,7 @@ void main() {
     final resolver = MediaResolverService(
         downloadDao: _NoDownloads(db),
         settingsDao: _QualitySettings(db),
+        networkRouteProvider: () async => NetworkRouteType.mobile,
         pluginService: plugin);
     final song = _song('content-resolver.example::song');
     final original = resolver.resolve(song);
@@ -218,6 +255,7 @@ void main() {
     final resolver = MediaResolverService(
         downloadDao: _NoDownloads(db),
         settingsDao: _QualitySettings(db),
+        networkRouteProvider: () async => NetworkRouteType.mobile,
         pluginService: plugin);
     final song = _song('content-resolver.example::song');
     final first = expectLater(resolver.resolve(song), throwsStateError);
@@ -304,6 +342,56 @@ void main() {
     expect(retries, 0);
   });
 
+  test('native album queue advances without opening the standby deck',
+      () async {
+    MediaKit.ensureInitialized(libmpv: library);
+    final folder = await Directory.systemTemp.createTemp('album-queue');
+    final native = Player();
+    final engine = PlayerEngine(playerA: native);
+    try {
+      const audioBytes = 192000;
+      final header = ByteData(44)
+        ..setUint32(0, 0x52494646)
+        ..setUint32(4, audioBytes + 36, Endian.little)
+        ..setUint32(8, 0x57415645)
+        ..setUint32(12, 0x666d7420)
+        ..setUint32(16, 16, Endian.little)
+        ..setUint16(20, 1, Endian.little)
+        ..setUint16(22, 2, Endian.little)
+        ..setUint32(24, 48000, Endian.little)
+        ..setUint32(28, 192000, Endian.little)
+        ..setUint16(32, 4, Endian.little)
+        ..setUint16(34, 16, Endian.little)
+        ..setUint32(36, 0x64617461)
+        ..setUint32(40, audioBytes, Endian.little);
+      final bytes = Uint8List(44 + audioBytes)
+        ..setAll(0, header.buffer.asUint8List());
+      final first =
+          await File(p.join(folder.path, 'first.wav')).writeAsBytes(bytes);
+      final second =
+          await File(p.join(folder.path, 'second.wav')).writeAsBytes(bytes);
+      await engine.setAutoGapless(true);
+      final opened = await engine.openDirect(first.uri);
+      if (opened is EngineFailure) fail(opened.error.toString());
+      await native.stream.position
+          .firstWhere((p) => p > Duration.zero)
+          .timeout(const Duration(seconds: 4));
+      expect(await engine.queueAlbumNext(second.uri), isTrue);
+      await engine.clearPreload();
+      expect(native.state.playlist.medias, hasLength(1));
+      expect(await engine.queueAlbumNext(second.uri), isTrue);
+      final done =
+          engine.completionStream.first.timeout(const Duration(seconds: 6));
+      await done;
+      expect(native.state.playlist.index, 1);
+      expect(await engine.activatePreloaded(), isA<EngineSuccess>());
+      expect(native.state.playlist.medias.single.uri, contains('second.wav'));
+      expect(native.state.playing, isTrue);
+    } finally {
+      await engine.dispose();
+      await folder.delete(recursive: true);
+    }
+  }, skip: canRun ? false : 'Native libmpv unavailable.');
   test('native HTTP load failure produces one terminal error', () async {
     MediaKit.ensureInitialized(libmpv: library);
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

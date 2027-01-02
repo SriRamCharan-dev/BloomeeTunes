@@ -203,6 +203,7 @@ class MainActivity : AudioServiceActivity() {
                             enabled = enabled,
                             requestedRate = requestedRate,
                             requestedEncoding = requestedEncoding,
+                            channels = parseSafeIntArg(call.argument<Any?>("channels")),
                             requestedEncodingCode = requestedEncodingCode,
                         )
                     )
@@ -425,11 +426,11 @@ class MainActivity : AudioServiceActivity() {
         val allOutputs: List<AudioDeviceInfo> = runCatching {
             audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { isUsbOutputDevice(it) }
         }.getOrElse { emptyList() }
-        val candidates = if (preferredOutputs.isNotEmpty()) preferredOutputs else allOutputs
+        val candidates = if (Build.VERSION.SDK_INT >= 34) preferredOutputs else allOutputs
         val trackedId = activeUsbBitPerfectDeviceId ?: activeUsbNativeRateDeviceId
         if (trackedId != null) {
             candidates.firstOrNull { it.id == trackedId }?.let { return it }
-            allOutputs.firstOrNull { it.id == trackedId }?.let { return it }
+
         }
         return candidates.firstOrNull()
     }
@@ -491,6 +492,7 @@ class MainActivity : AudioServiceActivity() {
         requestedRate: Int?,
         requestedEncoding: String?,
         requestedEncodingCode: Int?,
+        channels: Int?,
     ): Map<String, Any?> {
         val carMode = isCarModeActive()
         val mtk = isMediaTek
@@ -616,6 +618,7 @@ class MainActivity : AudioServiceActivity() {
             attrs = attrs,
             device = device,
             requestedRate = requestedRate,
+            channels = channels,
             requestedEncodingKey = requestedEncoding,
             requestedEncodingCode = requestedEncodingCode,
             mediaTekCaution = mtk,
@@ -945,6 +948,7 @@ class MainActivity : AudioServiceActivity() {
             requestedRate: Int?,
             requestedEncodingKey: String?,
             requestedEncodingCode: Int?,
+            channels: Int?,
             mediaTekCaution: Boolean,
         ): MixerApplyResult {
             if (device == null) {
@@ -1001,21 +1005,27 @@ class MainActivity : AudioServiceActivity() {
                     wroteMixer = false,
                 )
             }
-            val bitPerfectCandidates = allSupported
-                .filter { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }
-            val defaultCandidates = allSupported
-                .filter { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT }
             val reqEnc = requestedEncodingCode ?: keyToEncoding(requestedEncodingKey)
-
-            if (bitPerfectCandidates.isEmpty()) {
-                // Fallback strictly when zero BIT_PERFECT candidates exist and
-                // MIXER_BEHAVIOR_DEFAULT candidates match the requested native rate.
-                if (defaultCandidates.isNotEmpty()) {
-                    val nativePool = if (requestedRate != null) {
-                        defaultCandidates.filter { it.format.sampleRate == requestedRate }
-                    } else {
-                        defaultCandidates
+            // Only negotiate a format we can describe. A preferred mixer does
+            // not prove that libmpv opened a matching AudioTrack.
+            val matching = allSupported.filter {
+                requestedRate != null && it.format.sampleRate == requestedRate &&
+                    when (channels) {
+                        1 -> it.format.channelMask == AudioFormat.CHANNEL_OUT_MONO
+                        2 -> it.format.channelMask == AudioFormat.CHANNEL_OUT_STEREO
+                        else -> false
                     }
+            }
+            val bitPerfectCandidates = matching.filter {
+                it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT &&
+                    reqEnc != null && it.format.encoding == reqEnc
+            }
+            val defaultCandidates = matching.filter {
+                it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT
+            }
+            if (bitPerfectCandidates.isEmpty()) {
+                if (defaultCandidates.isNotEmpty()) {
+                    val nativePool = defaultCandidates
                     val chosenDefault = selectMixer(nativePool, requestedRate, reqEnc)
                     if (chosenDefault != null) {
                         val ok = try {

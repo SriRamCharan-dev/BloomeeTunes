@@ -89,6 +89,33 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   bool _usbBitPerfectEnabled = false;
   int _usbBitPerfectSeq = 0;
   int? _lastUsbDeviceId;
+  StreamSubscription? _usbFormatSub;
+  Timer? _usbFormatTimer;
+
+  Future<UsbBitPerfectStatus> _requestUsbFormat(bool enabled) {
+    final info = engine.sourceInfo;
+    final channels = switch (info?.channels) {
+      'mono' || '1' => 1,
+      'stereo' || '2' => 2,
+      _ => null,
+    };
+    final encoding = switch (info?.explicitBits) {
+      16 => 'pcm_16bit',
+      24 => 'pcm_24bit_packed',
+      32 => 'pcm_32bit',
+      _ => switch (info?.format) {
+          's16' || 's16p' => 'pcm_16bit',
+          's32' || 's32p' => 'pcm_32bit',
+          'float' || 'floatp' || 'flt' || 'fltp' => 'pcm_float',
+          _ => null,
+        },
+    };
+    return AndroidSpatial.setUsbBitPerfect(
+        enabled: enabled,
+        sampleRate: info?.sampleRate,
+        channels: channels,
+        encoding: encoding);
+  }
 
   // ── Concurrency tokens ─────────────────────────────────────────────────────
   CancelableCompleter<void>? _playCompleter;
@@ -108,6 +135,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   bool _isOnline = true;
   bool get _isMobileData => _networkRoute == NetworkRouteType.mobile;
   String? _deferredPreloadForTrackId;
+  bool? _lastOnline;
   int _preloadCheckSeq = 0;
   String? _healthTrackId;
   bool _currentTrackHadNetworkError = false;
@@ -120,7 +148,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
       id != null &&
       id == _preloadedTrackId &&
       engine.isPreloaded &&
-      (_standbySource?.safeToPreload ?? false);
+      (engine.albumHandoffStarted || (_standbySource?.safeToPreload ?? false));
   // The track a preload was last started for (in flight or done).
   String? _preloadTargetId;
 
@@ -390,6 +418,9 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     bool persist = false,
   }) async {
     await engine.setAutoGapless(enabled);
+    if (!_isLoadingTrack &&
+        engine.state != EngineState.idle &&
+        !engine.albumHandoffStarted) _preResolveNextTrack();
     if (!persist) return;
     final dao = SettingsDAO(DBProvider.db);
     await dao.putSettingBool(SettingKeys.autoGapless, enabled);
@@ -466,7 +497,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
         status.supported &&
         !status.active &&
         status.reason == null) {
-      status = await AndroidSpatial.setUsbBitPerfect(enabled: true);
+      status = await _requestUsbFormat(true);
       if (_isDisposed || seq != _usbBitPerfectSeq) return status;
     }
     _recordUsbDeviceId(status);
@@ -484,7 +515,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
       return UsbBitPerfectStatus.unsupported;
     }
     final seq = ++_usbBitPerfectSeq;
-    final status = await AndroidSpatial.setUsbBitPerfect(enabled: enabled);
+    final status = await _requestUsbFormat(enabled);
     if (_isDisposed || seq != _usbBitPerfectSeq) return status;
     _recordUsbDeviceId(status);
     await _syncEngineUsbBitPerfect(status.isEngaged);
@@ -552,6 +583,19 @@ class BloomeeMusicPlayer extends BaseAudioHandler
       _usbBitPerfectEnabled = usbBitPerfect;
       if (Platform.isAndroid && !_isDisposed) {
         AndroidSpatial.setUsbBitPerfectChangedListener(_onUsbBitPerfectChanged);
+        await _usbFormatSub?.cancel();
+        _usbFormatSub = engine.sourceInfoStream
+            .map(
+                (i) => (i?.sampleRate, i?.explicitBits, i?.channels, i?.format))
+            .distinct()
+            .listen((format) {
+          _usbFormatTimer?.cancel();
+          if (!_usbBitPerfectEnabled || _isDisposed) return;
+          _usbFormatTimer = Timer(const Duration(milliseconds: 650), () {
+            if (!_isDisposed && _usbBitPerfectEnabled)
+              unawaited(configureUsbBitPerfect(true));
+          });
+        });
         if (usbBitPerfect) {
           await configureUsbBitPerfect(true);
         } else {
@@ -622,7 +666,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
       return canStartCrossfadeForQueue(
         playRequested: _playRequested,
         isLoadingTrack: _isLoadingTrack,
-        canActivateNext: _canActivate(next?.id),
+        canActivateNext: !engine.hasAlbumNext && _canActivate(next?.id),
         autoGapless: engine.autoGapless,
         shuffleEnabled: _queueManager.shuffleMode.value,
         current: _queueManager.currentTrack,
@@ -678,22 +722,31 @@ class BloomeeMusicPlayer extends BaseAudioHandler
       _isOnline = online;
       handler.setOnline(online);
       _resolver.onNetworkRouteChanged(nextRoute);
-      if (prevRoute == NetworkRouteType.wifi &&
-          nextRoute == NetworkRouteType.mobile) {
-        _healthyPlay.reset();
+      if (prevRoute == nextRoute && _lastOnline == online) return;
+      _lastOnline = online;
+      _healthyPlay.reset();
+      final next = _queueManager.peekNext(loopMode: loopMode.value);
+      if (next == null ||
+          engine.albumHandoffStarted ||
+          _preloadedTrackOffline ||
+          isLocalMediaId(next.id)) {
+        return;
       }
-      if (prevRoute == NetworkRouteType.mobile &&
-          nextRoute == NetworkRouteType.wifi) {
-        final current = _queueManager.currentTrack;
-        if (current != null &&
-            _deferredPreloadForTrackId == current.id &&
-            !_isLoadingTrack &&
-            !engine.suspendsPreload &&
-            engine.state != EngineState.idle) {
-          _deferredPreloadForTrackId = null;
-          _preResolveNextTrack(allowCellularPreload: true);
-        }
-      }
+      // Invalidate both late resolver completions and already-open standby audio.
+      _preResolveOp?.cancel();
+      _preResolveOp = null;
+      _clearPreloadedMarker();
+      _deferredPreloadForTrackId = null;
+      final seq = _preloadCheckSeq;
+      unawaited(engine.clearPreload().then((_) {
+        if (_isDisposed ||
+            !online ||
+            _isLoadingTrack ||
+            seq != _preloadCheckSeq ||
+            engine.state == EngineState.idle ||
+            engine.suspendsPreload) return;
+        _preResolveNextTrack();
+      }));
     }
 
     unawaited(
@@ -1114,7 +1167,8 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     if (!alive()) return;
 
     var resolvedTrack = track;
-    final outgoingTrack = _currentTrack.id == trackNull.id ? null : _currentTrack;
+    final outgoingTrack =
+        _currentTrack.id == trackNull.id ? null : _currentTrack;
 
     try {
       _updateCurrentTrack(track);
@@ -1140,15 +1194,16 @@ class BloomeeMusicPlayer extends BaseAudioHandler
 
       if (canUsePreloaded) {
         isOffline.add(_preloadedTrackOffline);
-        result = canCrossfadeTransition(
-          autoGapless: engine.autoGapless,
-          shuffleEnabled: _queueManager.shuffleMode.value,
-          current: outgoingTrack,
-          next: track,
-          hasFadeSource: engine.hasFadeSource,
-          crossfadeDuration: engine.crossfadeDuration,
-          playRequested: _playRequested,
-        )
+        result = !engine.hasAlbumNext &&
+                canCrossfadeTransition(
+                  autoGapless: engine.autoGapless,
+                  shuffleEnabled: _queueManager.shuffleMode.value,
+                  current: outgoingTrack,
+                  next: track,
+                  hasFadeSource: engine.hasFadeSource,
+                  crossfadeDuration: engine.crossfadeDuration,
+                  playRequested: _playRequested,
+                )
             ? await engine.crossfadeToPreloaded(engine.crossfadeDuration)
             : await engine.activatePreloaded(autoPlay: _playRequested);
         if (!alive()) return;
@@ -1335,6 +1390,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     if (engine.suspendsPreload) return;
     final next = _queueManager.peekNext(loopMode: loopMode.value);
     _preResolveOp?.cancel();
+    if (engine.hasAlbumNext) unawaited(engine.cancelAlbumNext());
     _clearPreloadedMarker();
     if (next == null) {
       _deferredPreloadForTrackId = null;
@@ -1396,14 +1452,26 @@ class BloomeeMusicPlayer extends BaseAudioHandler
         engine.clearPreload(); // ignore: discarded_futures
         return;
       }
-      final ok = await engine.preloadNext(
-        source.uri,
-        httpHeaders: source.headers,
-        isLosslessOrHiRes: source.isLosslessOrHiRes,
-        isWifi: source.isWifi,
-        sourceBits: source.sourceBits,
-        sourceRate: source.sourceRate,
-      );
+      final album = shouldSuppressCrossfadeForAlbum(
+          autoGapless: engine.autoGapless,
+          shuffleEnabled: _queueManager.shuffleMode.value,
+          current: currentTrack,
+          next: track);
+      final queued = album &&
+          await engine.queueAlbumNext(source.uri,
+              headers: source.headers,
+              bits: source.sourceBits,
+              rate: source.sourceRate);
+      if (_isDisposed || !identical(_preResolveOp, op)) return;
+      final ok = queued ||
+          await engine.preloadNext(
+            source.uri,
+            httpHeaders: source.headers,
+            isLosslessOrHiRes: source.isLosslessOrHiRes,
+            isWifi: source.isWifi,
+            sourceBits: source.sourceBits,
+            sourceRate: source.sourceRate,
+          );
       if (!_isDisposed && ok && identical(_preResolveOp, op)) {
         _standbySource = source;
         _preloadedTrackId = track.id;
@@ -1955,6 +2023,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   Future<void> _cleanup() async {
     if (_isDisposed) return;
     _isDisposed = true;
+    _usbFormatTimer?.cancel();
 
     _playCompleter?.operation.cancel();
     _playCompleter = null;
@@ -1965,6 +2034,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     _relatedSongTimer = null;
 
     await Future.wait([
+      _usbFormatSub?.cancel() ?? Future.value(),
       _networkSub?.cancel() ?? Future.value(),
       _engineStateSub?.cancel() ?? Future.value(),
       _completionSub?.cancel() ?? Future.value(),
