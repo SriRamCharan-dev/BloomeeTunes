@@ -1,6 +1,6 @@
 # Playback quality and spatial audio
 
-Open Player Settings and pick a streaming quality. A downloaded copy still wins over remote streams. The next online resolution uses the selected preference. High keeps its earlier lossless-first ordering. Lossless favors standard or unspecified resolution to avoid extra bandwidth. Hi-Res prefers the highest reported rate among lossless sources of 24 bits or higher above 48 kHz. Both fall back to the existing High order if needed. The preference cannot guarantee bit-perfect playback.
+Open Player Settings and pick a streaming quality. A downloaded copy still wins over remote streams. The next online resolution uses the selected preference. High prefers lossy sources (`High -> Medium -> Low -> Lossless`, ranking Opus/Vorbis/AAC within each tier) so mobile and everyday listening avoid unnecessary lossless bandwidth. Lossless favors standard or unspecified resolution to avoid extra bandwidth. Hi-Res prefers the highest reported rate among lossless sources of 24 bits or higher above 48 kHz. Both fall back to the existing High order if needed. The preference cannot guarantee bit-perfect playback.
 
 Check player output reads the format, rate and channels from mpv before OS or receiver processing. A float output or a high output rate alone does not establish the source bit depth. The new controls are in English.
 

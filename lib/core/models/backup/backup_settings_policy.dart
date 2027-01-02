@@ -17,6 +17,8 @@ class BackupSettingsPolicy {
     SettingKeys.autoDownloadLiked,
     SettingKeys.autoDownloadWifiOnly,
     SettingKeys.usbBitPerfect,
+    SettingKeys.autoGapless,
+    SettingKeys.desktopAudioExclusive,
   };
   static const stringKeys = {
     SettingKeys.strmQuality,
@@ -25,6 +27,7 @@ class BackupSettingsPolicy {
     SettingKeys.replayGainMode,
     SettingKeys.replayGainFallback,
     SettingKeys.androidAudioOutput,
+    SettingKeys.resamplerQuality,
     SettingKeys.crossfadeDuration,
     SettingKeys.eqBandGains,
     SettingKeys.eqPreset,
@@ -66,6 +69,12 @@ class BackupSettingsPolicy {
         return [
           AndroidAudioOutputValues.audioTrack,
           AndroidAudioOutputValues.openSles,
+        ].contains(value);
+      case SettingKeys.resamplerQuality:
+        return [
+          ResamplerQualityValues.standard,
+          ResamplerQualityValues.high,
+          ResamplerQualityValues.soxr,
         ].contains(value);
       case SettingKeys.crossfadeDuration:
         final number = int.tryParse(value);

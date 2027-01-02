@@ -19,6 +19,12 @@ class SettingsCubit extends Cubit<SettingsState> {
   Future<void> _replayGainFallbackWrite = Future<void>.value();
   int _usbBitPerfectSeq = 0;
   Future<void> _usbBitPerfectWrite = Future<void>.value();
+  int _autoGaplessSeq = 0;
+  Future<void> _autoGaplessWrite = Future<void>.value();
+  int _resamplerQualitySeq = 0;
+  Future<void> _resamplerQualityWrite = Future<void>.value();
+  int _desktopAudioExclusiveSeq = 0;
+  Future<void> _desktopAudioExclusiveWrite = Future<void>.value();
 
   SettingsCubit(this._settingsRepo,
       {required BackupRepository backupRepository})
@@ -221,6 +227,22 @@ class SettingsCubit extends Cubit<SettingsState> {
         () => _settingsRepo.getSettingBool(SettingKeys.usbBitPerfect),
         SettingKeys.usbBitPerfect,
       ),
+      // [34] autoGapless
+      _readSetting(
+        () => _settingsRepo.getSettingBool(SettingKeys.autoGapless),
+        SettingKeys.autoGapless,
+      ),
+      // [35] resamplerQuality
+      _readSetting(
+        () => _settingsRepo.getSettingStr(SettingKeys.resamplerQuality,
+            defaultValue: ResamplerQualityValues.standard),
+        SettingKeys.resamplerQuality,
+      ),
+      // [36] desktopAudioExclusive
+      _readSetting(
+        () => _settingsRepo.getSettingBool(SettingKeys.desktopAudioExclusive),
+        SettingKeys.desktopAudioExclusive,
+      ),
     ]);
 
     // Normalize stream quality labels.
@@ -331,6 +353,15 @@ class SettingsCubit extends Cubit<SettingsState> {
             ? AndroidAudioOutputValues.openSles
             : AndroidAudioOutputValues.audioTrack;
 
+    final rawResamplerQuality = (results[35] as String?)?.trim().toLowerCase();
+    final resamplerQuality = const [
+      ResamplerQualityValues.standard,
+      ResamplerQualityValues.high,
+      ResamplerQualityValues.soxr,
+    ].contains(rawResamplerQuality)
+        ? rawResamplerQuality!
+        : ResamplerQualityValues.standard;
+
     // Guard: cubit may be closed if the user killed the app during startup.
     if (isClosed) return;
 
@@ -348,6 +379,8 @@ class SettingsCubit extends Cubit<SettingsState> {
       replayGainFallback: replayGainFallback,
       androidAudioOutput: androidAudioOutput,
       usbBitPerfect: (results[33] as bool?) ?? false,
+      resamplerQuality: resamplerQuality,
+      desktopAudioExclusive: (results[36] as bool?) ?? false,
       autoDownloadLiked: (results[28] as bool?) ?? false,
       autoDownloadWifiOnly: (results[29] as bool?) ?? true,
       autoBackup: (results[10] as bool?) ?? false,
@@ -362,6 +395,7 @@ class SettingsCubit extends Cubit<SettingsState> {
       autoPlay: (results[7] as bool?) ?? true,
       autoResolveUnavailableTracks: (results[8] as bool?) ?? true,
       crossfadeDuration: crossfadeSeconds,
+      autoGapless: (results[34] as bool?) ?? false,
       eqEnabled: (results[17] as bool?) ?? false,
       eqBandGains: eqGains,
       eqPreset: (results[19] as String?) ?? 'Flat',
@@ -590,6 +624,104 @@ class SettingsCubit extends Cubit<SettingsState> {
         completer.complete();
       } catch (e, st) {
         if (seq == _usbBitPerfectSeq && !isClosed) {
+          completer.completeError(e, st);
+        } else {
+          completer.complete();
+        }
+      }
+    });
+
+    return completer.future;
+  }
+
+  Future<void> setAutoGapless(bool v) {
+    final seq = ++_autoGaplessSeq;
+    final prev = _autoGaplessWrite;
+    final completer = Completer<void>();
+
+    _autoGaplessWrite = prev.catchError((_) {}).then((_) async {
+      if (seq != _autoGaplessSeq || isClosed) {
+        completer.complete();
+        return;
+      }
+      try {
+        await _settingsRepo.putSettingBool(SettingKeys.autoGapless, v);
+        if (seq == _autoGaplessSeq && !isClosed) {
+          emit(state.copyWith(autoGapless: v));
+        }
+        completer.complete();
+      } catch (e, st) {
+        if (seq == _autoGaplessSeq && !isClosed) {
+          completer.completeError(e, st);
+        } else {
+          completer.complete();
+        }
+      }
+    });
+
+    return completer.future;
+  }
+
+  Future<void> setResamplerQuality(String v) {
+    final trimmed = v.trim().toLowerCase();
+    final normalized = const [
+      ResamplerQualityValues.standard,
+      ResamplerQualityValues.high,
+      ResamplerQualityValues.soxr,
+    ].contains(trimmed)
+        ? trimmed
+        : ResamplerQualityValues.standard;
+    final seq = ++_resamplerQualitySeq;
+    final prev = _resamplerQualityWrite;
+    final completer = Completer<void>();
+
+    _resamplerQualityWrite = prev.catchError((_) {}).then((_) async {
+      if (seq != _resamplerQualitySeq || isClosed) {
+        completer.complete();
+        return;
+      }
+      try {
+        await _settingsRepo.putSettingStr(
+          SettingKeys.resamplerQuality,
+          normalized,
+        );
+        if (seq == _resamplerQualitySeq && !isClosed) {
+          emit(state.copyWith(resamplerQuality: normalized));
+        }
+        completer.complete();
+      } catch (e, st) {
+        if (seq == _resamplerQualitySeq && !isClosed) {
+          completer.completeError(e, st);
+        } else {
+          completer.complete();
+        }
+      }
+    });
+
+    return completer.future;
+  }
+
+  Future<void> setDesktopAudioExclusive(bool v) {
+    final seq = ++_desktopAudioExclusiveSeq;
+    final prev = _desktopAudioExclusiveWrite;
+    final completer = Completer<void>();
+
+    _desktopAudioExclusiveWrite = prev.catchError((_) {}).then((_) async {
+      if (seq != _desktopAudioExclusiveSeq || isClosed) {
+        completer.complete();
+        return;
+      }
+      try {
+        await _settingsRepo.putSettingBool(
+          SettingKeys.desktopAudioExclusive,
+          v,
+        );
+        if (seq == _desktopAudioExclusiveSeq && !isClosed) {
+          emit(state.copyWith(desktopAudioExclusive: v));
+        }
+        completer.complete();
+      } catch (e, st) {
+        if (seq == _desktopAudioExclusiveSeq && !isClosed) {
           completer.completeError(e, st);
         } else {
           completer.complete();

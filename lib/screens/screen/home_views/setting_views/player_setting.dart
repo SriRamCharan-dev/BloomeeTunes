@@ -7,6 +7,7 @@ import 'package:Bloomee/l10n/equalizer_labels.dart';
 import 'package:Bloomee/blocs/media_player/bloomee_player_cubit.dart';
 import 'package:Bloomee/blocs/settings_cubit/cubit/settings_cubit.dart';
 import 'package:Bloomee/core/theme/app_theme.dart';
+import 'package:Bloomee/screens/screen/home_views/setting_views/custom_switch.dart';
 import 'package:Bloomee/screens/screen/home_views/setting_views/setting_shared_widgets.dart';
 import 'package:Bloomee/screens/screen/player_views/equalizer_view.dart';
 import 'package:Bloomee/services/player/player_engine.dart';
@@ -60,10 +61,13 @@ class PlayerSettings extends StatelessWidget {
             prev.replayGainFallback != curr.replayGainFallback ||
             prev.androidAudioOutput != curr.androidAudioOutput ||
             prev.usbBitPerfect != curr.usbBitPerfect ||
+            prev.resamplerQuality != curr.resamplerQuality ||
+            prev.desktopAudioExclusive != curr.desktopAudioExclusive ||
             prev.autoPlay != curr.autoPlay ||
             prev.autoResolveUnavailableTracks !=
                 curr.autoResolveUnavailableTracks ||
             prev.crossfadeDuration != curr.crossfadeDuration ||
+            prev.autoGapless != curr.autoGapless ||
             prev.eqSource != curr.eqSource ||
             prev.eqEnabled != curr.eqEnabled ||
             prev.eqPreset != curr.eqPreset,
@@ -187,6 +191,39 @@ class PlayerSettings extends StatelessWidget {
                       },
                     ),
                   ],
+                  const SettingDivider(),
+                  Builder(
+                    builder: (context) {
+                      final isDesktop = Platform.isWindows || Platform.isLinux;
+                      final resamplerOptions = [
+                        ResamplerQuality.standard,
+                        ResamplerQuality.high,
+                        if (isDesktop) ResamplerQuality.soxr,
+                      ];
+                      final selectedQuality = ResamplerQuality.fromStored(
+                        state.resamplerQuality,
+                      ).effectiveFor(isDesktopPlatform: isDesktop);
+                      return SettingQualityChipRow(
+                        icon: Icons.multitrack_audio_rounded,
+                        title: 'Resampling quality',
+                        subtitle: isDesktop
+                            ? 'Tunes native libswresample filtering or optional libsoxr on desktop (falls back to High if unavailable).'
+                            : 'Android uses native libswresample tuning. Desktop supports optional libsoxr fallback.',
+                        options: resamplerOptions.map((q) => q.label).toList(),
+                        selected: selectedQuality.label,
+                        onSelected: (label) async {
+                          final picked = resamplerOptions
+                              .firstWhere((q) => q.label == label);
+                          final cubit = context.read<SettingsCubit>();
+                          await cubit.setResamplerQuality(picked.key);
+                          final current = ResamplerQuality.fromStored(
+                            cubit.state.resamplerQuality,
+                          );
+                          await player.configureResamplerQuality(current);
+                        },
+                      );
+                    },
+                  ),
                   if (Platform.isAndroid) ...[
                     const SettingDivider(),
                     SettingQualityChipRow(
@@ -224,6 +261,21 @@ class PlayerSettings extends StatelessWidget {
                       onRefresh: () => player.refreshUsbBitPerfect(
                         reengageIfEnabled: true,
                       ),
+                    ),
+                  ],
+                  if (Platform.isWindows || Platform.isLinux) ...[
+                    const SettingDivider(),
+                    DesktopExclusiveControls(
+                      enabled: state.desktopAudioExclusive,
+                      statusStream: player.engine.desktopExclusiveStatusStream,
+                      initialStatus: player.engine.desktopExclusiveStatus,
+                      onToggle: (v) async {
+                        final cubit = context.read<SettingsCubit>();
+                        await cubit.setDesktopAudioExclusive(v);
+                        await player.configureDesktopAudioExclusive(
+                          cubit.state.desktopAudioExclusive,
+                        );
+                      },
                     ),
                   ],
                   if (Platform.isAndroid ||
@@ -268,6 +320,21 @@ class PlayerSettings extends StatelessWidget {
                           .read<BloomeePlayerCubit>()
                           .bloomeePlayer
                           .setCrossfadeDuration(Duration(seconds: v));
+                    },
+                  ),
+                  const SettingDivider(),
+                  SettingToggleTile(
+                    icon: Icons.album_rounded,
+                    title: 'Auto-gapless for albums',
+                    subtitle:
+                        'Skips crossfade overlap between consecutive tracks from the same album when shuffle is off.',
+                    value: state.autoGapless,
+                    onChanged: (v) async {
+                      final cubit = context.read<SettingsCubit>();
+                      await cubit.setAutoGapless(v);
+                      await player.configureAutoGapless(
+                        cubit.state.autoGapless,
+                      );
                     },
                   ),
                   const SettingDivider(),
@@ -430,15 +497,23 @@ class _CrossfadeSliderState extends State<_CrossfadeSlider> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [0, 2, 4, 6, 8, 10, 12].map((v) {
                 final active = _localValue.toInt() == v;
-                return Text(
-                  v == 0 ? offLabel : '${v}s',
-                  style: TextStyle(
-                    color: active
-                        ? Default_Theme.accentColor2
-                        : Default_Theme.primaryColor2.withValues(alpha: 0.3),
-                    fontSize: 11,
-                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                  ).merge(Default_Theme.secondoryTextStyle),
+                return Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      v == 0 ? offLabel : '${v}s',
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        color: active
+                            ? Default_Theme.accentColor2
+                            : Default_Theme.primaryColor2
+                                .withValues(alpha: 0.3),
+                        fontSize: 11,
+                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                      ).merge(Default_Theme.secondoryTextStyle),
+                    ),
+                  ),
                 );
               }).toList(),
             ),
@@ -643,6 +718,156 @@ class UsbBitPerfectControls extends StatelessWidget {
                     ),
                     padding: EdgeInsets.zero,
                     onPressed: onRefresh,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Opt-in Windows/Linux `audio-exclusive=yes` toggle with honest backend status.
+/// Public so widget tests can verify narrow phone layouts across platforms.
+class DesktopExclusiveControls extends StatelessWidget {
+  final bool enabled;
+  final Stream<DesktopExclusiveStatus> statusStream;
+  final DesktopExclusiveStatus initialStatus;
+  final ValueChanged<bool> onToggle;
+
+  const DesktopExclusiveControls({
+    super.key,
+    required this.enabled,
+    required this.statusStream,
+    required this.initialStatus,
+    required this.onToggle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<DesktopExclusiveStatus>(
+      stream: statusStream,
+      initialData: initialStatus,
+      builder: (context, snapshot) {
+        final status = snapshot.data ?? initialStatus;
+        final isEngaged = status.engaged;
+        final hasError = !isEngaged &&
+            status.requested &&
+            (status.errorMessage?.isNotEmpty ?? false);
+        final statusColor = isEngaged
+            ? Default_Theme.accentColor2
+            : hasError
+                ? Colors.amber.shade300
+                : Default_Theme.primaryColor2.withValues(alpha: 0.65);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              toggled: enabled,
+              button: true,
+              label: 'Exclusive audio output (Desktop)',
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: () => onToggle(!enabled),
+                  borderRadius: BorderRadius.circular(20),
+                  highlightColor:
+                      Default_Theme.primaryColor2.withValues(alpha: 0.05),
+                  splashColor:
+                      Default_Theme.primaryColor2.withValues(alpha: 0.05),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 16,
+                    ),
+                    child: Row(
+                      children: [
+                        const SettingIconBox(icon: Icons.speaker_rounded),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Exclusive audio output (Desktop)',
+                                style: Default_Theme.secondoryTextStyleMedium
+                                    .copyWith(
+                                  color: Default_Theme.primaryColor2,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: -0.2,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Mutes other apps while active and may bypass the OS volume mixer. '
+                                'EQ and ReplayGain remain active unless turned off. '
+                                'Disables crossfade and preloading to avoid exclusive lock contention.',
+                                style: Default_Theme.secondoryTextStyle.copyWith(
+                                  color: Default_Theme.primaryColor2
+                                      .withValues(alpha: 0.5),
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w400,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minWidth: 48,
+                            minHeight: 48,
+                          ),
+                          child: Center(
+                            child: IgnorePointer(
+                              child: BloomeeSwitch(
+                                value: enabled,
+                                onChanged: () {},
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: Icon(
+                      isEngaged
+                          ? Icons.check_circle_outline_rounded
+                          : hasError
+                              ? Icons.warning_amber_rounded
+                              : Icons.info_outline_rounded,
+                      size: 16,
+                      color: statusColor,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      status.statusLabel,
+                      softWrap: true,
+                      style: Default_Theme.secondoryTextStyle.copyWith(
+                        color: statusColor,
+                        fontSize: 12.5,
+                        fontWeight: isEngaged || hasError
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                    ),
                   ),
                 ],
               ),

@@ -318,7 +318,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     await engine.clearPreload();
     if (!_isDisposed &&
         !_isLoadingTrack &&
-        !engine.bypassMixer &&
+        !engine.suspendsPreload &&
         engine.state != EngineState.idle) {
       _preResolveNextTrack();
     }
@@ -357,6 +357,44 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     await engine.setAndroidAudioOutput(backend);
     final dao = SettingsDAO(DBProvider.db);
     await dao.putSettingStr(SettingKeys.androidAudioOutput, backend.key);
+  }
+
+  /// Applies the album-aware auto-gapless preference without writing Isar by
+  /// default (SettingsCubit is the single writer).
+  Future<void> configureAutoGapless(
+    bool enabled, {
+    bool persist = false,
+  }) async {
+    await engine.setAutoGapless(enabled);
+    if (!persist) return;
+    final dao = SettingsDAO(DBProvider.db);
+    await dao.putSettingBool(SettingKeys.autoGapless, enabled);
+  }
+
+  /// Applies the software resampling quality preference without writing Isar by
+  /// default (SettingsCubit is the single writer).
+  Future<void> configureResamplerQuality(
+    ResamplerQuality quality, {
+    bool persist = false,
+  }) async {
+    await engine.setResamplerQuality(quality);
+    if (!persist) return;
+    final dao = SettingsDAO(DBProvider.db);
+    await dao.putSettingStr(SettingKeys.resamplerQuality, quality.key);
+  }
+
+  /// Applies the desktop `audio-exclusive=yes` preference without writing Isar
+  /// by default (SettingsCubit is the single writer).
+  Future<bool> configureDesktopAudioExclusive(
+    bool enabled, {
+    bool persist = false,
+  }) async {
+    final engaged = await engine.setDesktopAudioExclusive(enabled);
+    if (persist) {
+      final dao = SettingsDAO(DBProvider.db);
+      await dao.putSettingBool(SettingKeys.desktopAudioExclusive, enabled);
+    }
+    return engaged;
   }
 
   void _emitUsbBitPerfectStatus(UsbBitPerfectStatus status) {
@@ -502,6 +540,18 @@ class BloomeeMusicPlayer extends BaseAudioHandler
       final cfStr = await dao.getSettingStr(SettingKeys.crossfadeDuration);
       engine.crossfadeDuration =
           Duration(seconds: int.tryParse(cfStr ?? '0') ?? 0);
+      final autoGapless =
+          await dao.getSettingBool(SettingKeys.autoGapless) ?? false;
+      await engine.setAutoGapless(autoGapless);
+      final resamplerQuality = ResamplerQuality.fromStored(
+        await dao.getSettingStr(SettingKeys.resamplerQuality),
+      );
+      await engine.setResamplerQuality(resamplerQuality);
+      final desktopAudioExclusive =
+          await dao.getSettingBool(SettingKeys.desktopAudioExclusive) ?? false;
+      if (Platform.isWindows || Platform.isLinux) {
+        await engine.setDesktopAudioExclusive(desktopAudioExclusive);
+      }
 
       final eqSource = await dao.getSettingStr(SettingKeys.eqSource);
       if (eqSource == EqSourceValues.device) {
@@ -539,10 +589,18 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     _replacements =
         SmartTrackReplacementService.create(ServiceLocator.pluginService);
 
-    engine.canStartCrossfade = () =>
-        _playRequested &&
-        !_isLoadingTrack &&
-        _canActivate(_queueManager.peekNext(loopMode: loopMode.value)?.id);
+    engine.canStartCrossfade = () {
+      final next = _queueManager.peekNext(loopMode: loopMode.value);
+      return canStartCrossfadeForQueue(
+        playRequested: _playRequested,
+        isLoadingTrack: _isLoadingTrack,
+        canActivateNext: _canActivate(next?.id),
+        autoGapless: engine.autoGapless,
+        shuffleEnabled: _queueManager.shuffleMode.value,
+        current: _queueManager.currentTrack,
+        next: next,
+      );
+    };
     _errorHandler.onClearCachedSource = (_) => _resolver.invalidate();
     _errorHandler.onNetworkTimeout = () {
       if (_isDisposed || !_playRequested) return;
@@ -888,6 +946,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
     if (!alive()) return;
 
     var resolvedTrack = track;
+    final outgoingTrack = _currentTrack.id == trackNull.id ? null : _currentTrack;
 
     try {
       _updateCurrentTrack(track);
@@ -913,9 +972,15 @@ class BloomeeMusicPlayer extends BaseAudioHandler
 
       if (canUsePreloaded) {
         isOffline.add(_preloadedTrackOffline);
-        result = engine.hasFadeSource &&
-                engine.crossfadeDuration > Duration.zero &&
-                _playRequested
+        result = canCrossfadeTransition(
+          autoGapless: engine.autoGapless,
+          shuffleEnabled: _queueManager.shuffleMode.value,
+          current: outgoingTrack,
+          next: track,
+          hasFadeSource: engine.hasFadeSource,
+          crossfadeDuration: engine.crossfadeDuration,
+          playRequested: _playRequested,
+        )
             ? await engine.crossfadeToPreloaded(engine.crossfadeDuration)
             : await engine.activatePreloaded(autoPlay: _playRequested);
         if (!alive()) return;
@@ -1090,7 +1155,7 @@ class BloomeeMusicPlayer extends BaseAudioHandler
   }
 
   void _preResolveNextTrack() {
-    if (engine.bypassMixer) return;
+    if (engine.suspendsPreload) return;
     final next = _queueManager.peekNext(loopMode: loopMode.value);
     _preResolveOp?.cancel();
     _clearPreloadedMarker();
@@ -1528,6 +1593,46 @@ class BloomeeMusicPlayer extends BaseAudioHandler
         ? PlaylistPlayAction.resume
         : PlaylistPlayAction.resyncAndResume;
   }
+
+  @visibleForTesting
+  static bool canStartCrossfadeForQueue({
+    required bool playRequested,
+    required bool isLoadingTrack,
+    required bool canActivateNext,
+    required bool autoGapless,
+    required bool shuffleEnabled,
+    required Track? current,
+    required Track? next,
+  }) =>
+      playRequested &&
+      !isLoadingTrack &&
+      canActivateNext &&
+      !shouldSuppressCrossfadeForAlbum(
+        autoGapless: autoGapless,
+        shuffleEnabled: shuffleEnabled,
+        current: current,
+        next: next,
+      );
+
+  @visibleForTesting
+  static bool canCrossfadeTransition({
+    required bool autoGapless,
+    required bool shuffleEnabled,
+    required Track? current,
+    required Track? next,
+    required bool hasFadeSource,
+    required Duration crossfadeDuration,
+    required bool playRequested,
+  }) =>
+      hasFadeSource &&
+      crossfadeDuration > Duration.zero &&
+      playRequested &&
+      !shouldSuppressCrossfadeForAlbum(
+        autoGapless: autoGapless,
+        shuffleEnabled: shuffleEnabled,
+        current: current,
+        next: next,
+      );
 
   /// "Add to queue" for a whole playlist.
   ///

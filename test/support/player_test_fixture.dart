@@ -43,6 +43,12 @@ class TestPlayerEngine implements PlayerEngine {
   @override
   bool get usesFilterLimiter => false;
   @override
+  DesktopExclusiveStatus get desktopExclusiveStatus =>
+      DesktopExclusiveStatus.off;
+  @override
+  Stream<DesktopExclusiveStatus> get desktopExclusiveStatusStream =>
+      Stream.value(DesktopExclusiveStatus.off);
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

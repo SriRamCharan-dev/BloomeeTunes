@@ -14,6 +14,8 @@ class SettingsState extends Equatable {
   final String replayGainFallback;
   final String androidAudioOutput;
   final bool usbBitPerfect;
+  final String resamplerQuality;
+  final bool desktopAudioExclusive;
   final bool autoDownloadLiked;
   final bool autoDownloadWifiOnly;
   final bool autoBackup;
@@ -28,6 +30,7 @@ class SettingsState extends Equatable {
   final String countryCode;
   final Map chartMap;
   final int crossfadeDuration; // seconds, 0 = disabled
+  final bool autoGapless;
   final bool eqEnabled;
   final List<double> eqBandGains; // 10 gains, -15..+15 dB
   final String eqPreset;
@@ -55,6 +58,8 @@ class SettingsState extends Equatable {
     required this.replayGainFallback,
     required this.androidAudioOutput,
     required this.usbBitPerfect,
+    required this.resamplerQuality,
+    required this.desktopAudioExclusive,
     required this.autoDownloadLiked,
     required this.autoDownloadWifiOnly,
     required this.autoBackup,
@@ -69,6 +74,7 @@ class SettingsState extends Equatable {
     required this.autoPlay,
     required this.autoResolveUnavailableTracks,
     required this.crossfadeDuration,
+    required this.autoGapless,
     required this.eqEnabled,
     required this.eqBandGains,
     required this.eqPreset,
@@ -93,6 +99,8 @@ class SettingsState extends Equatable {
     String? replayGainFallback,
     String? androidAudioOutput,
     bool? usbBitPerfect,
+    String? resamplerQuality,
+    bool? desktopAudioExclusive,
     bool? autoDownloadLiked,
     bool? autoDownloadWifiOnly,
     bool? autoBackup,
@@ -107,6 +115,7 @@ class SettingsState extends Equatable {
     bool? autoPlay,
     bool? autoResolveUnavailableTracks,
     int? crossfadeDuration,
+    bool? autoGapless,
     bool? eqEnabled,
     List<double>? eqBandGains,
     String? eqPreset,
@@ -130,6 +139,9 @@ class SettingsState extends Equatable {
       replayGainFallback: replayGainFallback ?? this.replayGainFallback,
       androidAudioOutput: androidAudioOutput ?? this.androidAudioOutput,
       usbBitPerfect: usbBitPerfect ?? this.usbBitPerfect,
+      resamplerQuality: resamplerQuality ?? this.resamplerQuality,
+      desktopAudioExclusive:
+          desktopAudioExclusive ?? this.desktopAudioExclusive,
       autoDownloadLiked: autoDownloadLiked ?? this.autoDownloadLiked,
       autoDownloadWifiOnly: autoDownloadWifiOnly ?? this.autoDownloadWifiOnly,
       autoBackup: autoBackup ?? this.autoBackup,
@@ -145,6 +157,7 @@ class SettingsState extends Equatable {
       autoResolveUnavailableTracks:
           autoResolveUnavailableTracks ?? this.autoResolveUnavailableTracks,
       crossfadeDuration: crossfadeDuration ?? this.crossfadeDuration,
+      autoGapless: autoGapless ?? this.autoGapless,
       eqEnabled: eqEnabled ?? this.eqEnabled,
       eqBandGains: eqBandGains != null
           ? List<double>.from(eqBandGains)
@@ -177,6 +190,8 @@ class SettingsState extends Equatable {
         replayGainFallback,
         androidAudioOutput,
         usbBitPerfect,
+        resamplerQuality,
+        desktopAudioExclusive,
         autoDownloadLiked,
         autoDownloadWifiOnly,
         autoBackup,
@@ -191,6 +206,7 @@ class SettingsState extends Equatable {
         autoPlay,
         autoResolveUnavailableTracks,
         crossfadeDuration,
+        autoGapless,
         eqEnabled,
         eqBandGains,
         eqPreset,
@@ -218,6 +234,8 @@ class SettingsInitial extends SettingsState {
           replayGainFallback: ReplayGainFallbackValues.off,
           androidAudioOutput: AndroidAudioOutputValues.audioTrack,
           usbBitPerfect: false,
+          resamplerQuality: ResamplerQualityValues.standard,
+          desktopAudioExclusive: false,
           autoDownloadLiked: false,
           autoDownloadWifiOnly: true,
           autoBackup: true,
@@ -232,6 +250,7 @@ class SettingsInitial extends SettingsState {
           autoPlay: true,
           autoResolveUnavailableTracks: true,
           crossfadeDuration: 2,
+          autoGapless: false,
           eqEnabled: false,
           eqBandGains: List<double>.filled(10, 0.0),
           eqPreset: 'Flat',

@@ -17,6 +17,8 @@ class SettingKeys {
   static const String replayGainFallback = 'replayGainFallback';
   static const String androidAudioOutput = 'androidAudioOutput';
   static const String usbBitPerfect = 'usbBitPerfect';
+  static const String resamplerQuality = 'resamplerQuality';
+  static const String desktopAudioExclusive = 'desktopAudioExclusive';
   static const String strmQuality = "streamQuality";
   static const String strmQualityWifi = "streamQualityWifi";
   static const String strmQualityMobile = "streamQualityMobile";
@@ -27,6 +29,10 @@ class SettingKeys {
   // ── Crossfade ───────────────────────────────────────────────────────────────
   /// Crossfade duration in seconds (0 = disabled). Stored as String.
   static const String crossfadeDuration = "crossfadeDuration";
+
+  /// Suppress crossfade overlap across consecutive tracks from the same album
+  /// when shuffle is disabled. Stored as bool.
+  static const String autoGapless = "autoGapless";
 
   // ── Equalizer ───────────────────────────────────────────────────────────────
   /// Whether the 10-band EQ is enabled. Stored as bool.
@@ -187,4 +193,13 @@ class AndroidAudioOutputValues {
 
   static const String audioTrack = 'audiotrack';
   static const String openSles = 'opensles';
+}
+
+/// Valid values for [SettingKeys.resamplerQuality].
+class ResamplerQualityValues {
+  ResamplerQualityValues._();
+
+  static const String standard = 'standard';
+  static const String high = 'high';
+  static const String soxr = 'soxr';
 }

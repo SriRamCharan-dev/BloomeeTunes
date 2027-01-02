@@ -8,7 +8,10 @@ import 'spatial_audio.dart';
 import 'stream_quality_selector.dart';
 import 'playback_watchdog.dart';
 
-import 'package:media_kit/media_kit.dart';
+import 'package:Bloomee/core/constants/setting_keys.dart';
+import 'package:Bloomee/core/models/exported.dart' show Track;
+import 'package:Bloomee/plugins/utils/media_id.dart';
+import 'package:media_kit/media_kit.dart' hide Track;
 import 'package:rxdart/rxdart.dart';
 
 enum EngineState { idle, loading, buffering, ready, completed, error }
@@ -71,6 +74,175 @@ enum AndroidAudioOutput {
     return AndroidAudioOutput.audioTrack;
   }
 }
+
+/// Software resampling quality profile for libmpv.
+///
+/// Android's bundled `media_kit_libs_android_audio` binary cannot be verified
+/// for `libsoxr` offline, so [soxr] is mapped to [high] (native
+/// `libswresample` filter tuning) outside Windows/Linux.
+enum ResamplerQuality {
+  standard(ResamplerQualityValues.standard, 'Standard'),
+  high(ResamplerQualityValues.high, 'High'),
+  soxr(ResamplerQualityValues.soxr, 'SoX (Desktop)');
+
+  final String key;
+  final String label;
+  const ResamplerQuality(this.key, this.label);
+
+  static ResamplerQuality fromStored(String? value) {
+    final normalized = value?.trim().toLowerCase();
+    for (final quality in values) {
+      if (quality.key == normalized) return quality;
+    }
+    return ResamplerQuality.standard;
+  }
+
+  ResamplerQuality effectiveFor({
+    required bool isDesktopPlatform,
+    bool soxrUnavailable = false,
+  }) {
+    if (this == ResamplerQuality.soxr &&
+        (!isDesktopPlatform || soxrUnavailable)) {
+      return ResamplerQuality.high;
+    }
+    return this;
+  }
+}
+
+/// Honest live status of desktop `audio-exclusive=yes` output mode.
+class DesktopExclusiveStatus {
+  final bool requested;
+  final bool engaged;
+  final String? errorMessage;
+
+  const DesktopExclusiveStatus({
+    required this.requested,
+    required this.engaged,
+    this.errorMessage,
+  });
+
+  static const DesktopExclusiveStatus off = DesktopExclusiveStatus(
+    requested: false,
+    engaged: false,
+  );
+
+  String get statusLabel {
+    if (!requested) {
+      return 'Shared OS mixer · Crossfade and preloading available.';
+    }
+    if (engaged) {
+      return 'Exclusive audio active · Other apps muted; crossfade and preloading paused.';
+    }
+    if (errorMessage != null && errorMessage!.isNotEmpty) {
+      return errorMessage!;
+    }
+    return 'Exclusive mode requested · Waiting for audio backend.';
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DesktopExclusiveStatus &&
+          requested == other.requested &&
+          engaged == other.engaged &&
+          errorMessage == other.errorMessage;
+
+  @override
+  int get hashCode => Object.hash(requested, engaged, errorMessage);
+}
+
+/// Returns `true` when transitioning between two distinct tracks belonging to
+/// the same album.
+///
+/// Prefers exact non-empty `album.id` matching with plugin-prefix scoping so
+/// different plugins sharing numeric IDs (e.g. `"123"`) cannot collide. Falls
+/// back to case-insensitive normalized `album.title` plus at least one
+/// overlapping artist name when either `album.id` is empty.
+bool isSameAlbumTransition(Track? current, Track? next) {
+  if (current == null || next == null) return false;
+  if (current.id == next.id) return false;
+  final currentAlbum = current.album;
+  final nextAlbum = next.album;
+  if (currentAlbum == null || nextAlbum == null) return false;
+
+  final curAlbumId = currentAlbum.id.trim();
+  final nextAlbumId = nextAlbum.id.trim();
+  final curAlbumTitle = currentAlbum.title.trim();
+  final nextAlbumTitle = nextAlbum.title.trim();
+  if (curAlbumId.isEmpty &&
+      nextAlbumId.isEmpty &&
+      curAlbumTitle.isEmpty &&
+      nextAlbumTitle.isEmpty) {
+    return false;
+  }
+
+  if (curAlbumId.isNotEmpty && nextAlbumId.isNotEmpty) {
+    if (curAlbumId != nextAlbumId) return false;
+    final curAlbumParts = tryParseMediaId(curAlbumId);
+    final nextAlbumParts = tryParseMediaId(nextAlbumId);
+    if (curAlbumParts != null && nextAlbumParts != null) {
+      if (curAlbumParts.localId.trim().isEmpty) return false;
+      if (curAlbumParts.pluginId.trim().isNotEmpty) {
+        return curAlbumParts.pluginId == nextAlbumParts.pluginId;
+      }
+      // Malformed composite album ID with empty pluginId (e.g. '::123'):
+      // fall back to strict track plugin ID matching, rejecting unprefixed.
+      final curTrackPlugin = pluginIdOf(current.id);
+      final nextTrackPlugin = pluginIdOf(next.id);
+      if (curTrackPlugin == null ||
+          nextTrackPlugin == null ||
+          curTrackPlugin.trim().isEmpty ||
+          nextTrackPlugin.trim().isEmpty) {
+        return false;
+      }
+      return curTrackPlugin == nextTrackPlugin;
+    }
+    if (curAlbumParts != null || nextAlbumParts != null) {
+      return false;
+    }
+    final curTrackPlugin = pluginIdOf(current.id);
+    final nextTrackPlugin = pluginIdOf(next.id);
+    if (curTrackPlugin != nextTrackPlugin) {
+      return false;
+    }
+    return true;
+  }
+
+  if (curAlbumTitle.isEmpty || nextAlbumTitle.isEmpty) return false;
+  if (curAlbumTitle.toLowerCase() != nextAlbumTitle.toLowerCase()) return false;
+
+  const genericArtists = {'various artists'};
+  Set<String> normalizedArtists(Track track) {
+    final names = <String>{};
+    for (final artist in track.artists) {
+      final name = artist.name.trim().toLowerCase();
+      if (name.isNotEmpty && !genericArtists.contains(name)) names.add(name);
+    }
+    final album = track.album;
+    if (album != null) {
+      for (final artist in album.artists) {
+        final name = artist.name.trim().toLowerCase();
+        if (name.isNotEmpty && !genericArtists.contains(name)) names.add(name);
+      }
+    }
+    return names;
+  }
+
+  final currentArtists = normalizedArtists(current);
+  final nextArtists = normalizedArtists(next);
+  if (currentArtists.isEmpty || nextArtists.isEmpty) return false;
+  return currentArtists.any(nextArtists.contains);
+}
+
+/// Returns `true` when crossfade overlap should be suppressed to preserve
+/// album continuity.
+bool shouldSuppressCrossfadeForAlbum({
+  required bool autoGapless,
+  required bool shuffleEnabled,
+  required Track? current,
+  required Track? next,
+}) =>
+    autoGapless && !shuffleEnabled && isSameAlbumTransition(current, next);
 
 sealed class EngineResult {}
 
@@ -156,7 +328,7 @@ class PlayerEngine {
 
   Duration _crossfadeDuration = Duration.zero;
   Duration get crossfadeDuration =>
-      bypassMixer ? Duration.zero : _crossfadeDuration;
+      suspendsPreload ? Duration.zero : _crossfadeDuration;
   set crossfadeDuration(Duration value) => _crossfadeDuration = value;
   SpatialMode spatialMode = SpatialMode.off;
   int headRadius = 88;
@@ -164,16 +336,49 @@ class PlayerEngine {
   ReplayGainFallbackLevel _replayGainFallback = ReplayGainFallbackLevel.off;
   AndroidAudioOutput _androidAudioOutput = AndroidAudioOutput.audioTrack;
   bool _usbBitPerfectActive = false;
+  bool _autoGapless = false;
+  final bool _isDesktopPlatform;
+  ResamplerQuality _resamplerQuality;
+  bool _soxrUnavailable = false;
+  final Map<Player, bool> _appliedSoxrOption = {};
+  final Map<Player, bool> _appliedHighResampler = {};
+  final Map<Player, ({String? filterSize, String? cutoff})>
+      _originalResamplerProps = {};
+  bool _desktopAudioExclusive = false;
+  bool _desktopAudioExclusiveEngaged = false;
+  String? _desktopAudioExclusiveError;
+  final BehaviorSubject<DesktopExclusiveStatus> _desktopExclusiveStatusSubject =
+      BehaviorSubject.seeded(DesktopExclusiveStatus.off);
   final bool _useFilterLimiter;
   bool _filterLimiterUnavailable = false;
   bool _floatFormatUnavailable = false;
   Future<void>? _pendingEqFallback;
+  Future<void>? _pendingResamplerFallback;
   final _passthrough = <Player>{};
   final _multichannel = <Player>{};
   final Map<Player, ({int? bits, int? rate})> _playerSourceHints = {};
   final Map<Player, int> _appliedSpatialRate = {};
   final Map<Player, double> _lastAppliedPreampDb = {};
   bool get usbBitPerfectActive => _usbBitPerfectActive;
+  bool get autoGapless => _autoGapless;
+  ResamplerQuality get resamplerQuality => _resamplerQuality;
+  ResamplerQuality get effectiveResamplerQuality =>
+      _resamplerQuality.effectiveFor(
+        isDesktopPlatform: _isDesktopPlatform,
+        soxrUnavailable: _soxrUnavailable,
+      );
+  bool get soxrUnavailable => _soxrUnavailable;
+  bool get desktopAudioExclusive => _desktopAudioExclusive;
+  bool get isDesktopAudioExclusiveEngaged => _desktopAudioExclusiveEngaged;
+  DesktopExclusiveStatus get desktopExclusiveStatus =>
+      _desktopExclusiveStatusSubject.value;
+  Stream<DesktopExclusiveStatus> get desktopExclusiveStatusStream =>
+      _desktopExclusiveStatusSubject.stream;
+  bool get _desktopExclusiveSuspendsDualDeck =>
+      _isDesktopPlatform &&
+      _desktopAudioExclusive &&
+      _desktopAudioExclusiveError == null;
+  bool get suspendsPreload => bypassMixer || _desktopExclusiveSuspendsDualDeck;
   bool get bypassMixer => shouldBypassAudioProcessing(
         spatialMode: spatialMode,
         playerInPassthrough: _passthrough.contains(_active),
@@ -364,14 +569,21 @@ class PlayerEngine {
   final Map<Player, int> _replayGainEpochs = {};
   final Map<Player, Future<void>> _eqChains = {};
   final Map<Player, int> _eqEpochs = {};
+  final Map<Player, Future<void>> _resamplerChains = {};
+  final Map<Player, int> _resamplerEpochs = {};
   Future<void>? _usbBitPerfectChain;
   int _usbBitPerfectEpoch = 0;
+  Future<bool>? _desktopAudioExclusiveChain;
+  int _desktopAudioExclusiveEpoch = 0;
 
   int _nextReplayGainEpoch(Player player) =>
       _replayGainEpochs[player] = (_replayGainEpochs[player] ?? 0) + 1;
 
   int _nextEqEpoch(Player player) =>
       _eqEpochs[player] = (_eqEpochs[player] ?? 0) + 1;
+
+  int _nextResamplerEpoch(Player player) =>
+      _resamplerEpochs[player] = (_resamplerEpochs[player] ?? 0) + 1;
 
   void _cancelFadeTimers() {
     _oldPlayerFader.cancel();
@@ -510,6 +722,383 @@ class PlayerEngine {
     });
   }
 
+  Future<void> setAutoGapless(bool enabled) async {
+    if (_disposed) return;
+    _autoGapless = enabled;
+  }
+
+  Future<void> setResamplerQuality(ResamplerQuality quality) async {
+    if (_disposed) return;
+    _resamplerQuality = quality;
+    await _nativeConfiguration;
+    if (_disposed) return;
+    await Future.wait([
+      _applyResamplerQuality(_playerA),
+      _applyResamplerQuality(_playerB),
+    ]);
+  }
+
+  Future<void> _applyResamplerQuality(Player player) {
+    final native = player.platform;
+    if (_disposed || native is! NativePlayer) return Future<void>.value();
+    final epoch = _nextResamplerEpoch(player);
+    final previous = _resamplerChains[player] ?? Future<void>.value();
+    bool isCurrent() => !_disposed && _resamplerEpochs[player] == epoch;
+
+    final next = previous.catchError((_) {}).then((_) async {
+      if (!isCurrent()) return;
+      final target = effectiveResamplerQuality;
+
+      Future<void> clearSoxrIfApplied() async {
+        if (_appliedSoxrOption[player] != true) return;
+        try {
+          await native.setProperty('audio-swresample-o', '');
+          _appliedSoxrOption[player] = false;
+        } catch (e) {
+          log('Could not clear audio-swresample-o: $e', name: 'PlayerEngine');
+        }
+      }
+
+      Future<void> applyHigh() async {
+        if (!_originalResamplerProps.containsKey(player) &&
+            _appliedHighResampler[player] != true) {
+          final origSize =
+              await _readPropertySafe(native, 'audio-resample-filter-size');
+          final origCutoff =
+              await _readPropertySafe(native, 'audio-resample-cutoff');
+          _originalResamplerProps[player] = (
+            filterSize: origSize.trim().isNotEmpty ? origSize.trim() : null,
+            cutoff: origCutoff.trim().isNotEmpty ? origCutoff.trim() : null,
+          );
+        }
+        if (!isCurrent()) return;
+        var wroteAny = false;
+        try {
+          await native.setProperty('audio-resample-filter-size', '32');
+          wroteAny = true;
+        } catch (e) {
+          log('Could not set audio-resample-filter-size: $e',
+              name: 'PlayerEngine');
+        }
+        if (!isCurrent()) return;
+        try {
+          await native.setProperty('audio-resample-cutoff', '0.95');
+          wroteAny = true;
+        } catch (e) {
+          log('Could not set audio-resample-cutoff: $e', name: 'PlayerEngine');
+        }
+        if (wroteAny) {
+          _appliedHighResampler[player] = true;
+        }
+      }
+
+      if (target == ResamplerQuality.standard) {
+        await clearSoxrIfApplied();
+        if (!isCurrent()) return;
+        if (_appliedHighResampler[player] == true) {
+          final orig = _originalResamplerProps[player];
+          try {
+            await native.setProperty(
+              'audio-resample-filter-size',
+              orig?.filterSize ?? '16',
+            );
+          } catch (e) {
+            log('Could not reset audio-resample-filter-size: $e',
+                name: 'PlayerEngine');
+          }
+          if (!isCurrent()) return;
+          try {
+            await native.setProperty(
+              'audio-resample-cutoff',
+              orig?.cutoff ?? '0',
+            );
+          } catch (e) {
+            log('Could not reset audio-resample-cutoff: $e',
+                name: 'PlayerEngine');
+          }
+          _appliedHighResampler[player] = false;
+        }
+        return;
+      }
+
+      if (target == ResamplerQuality.high) {
+        await clearSoxrIfApplied();
+        if (!isCurrent()) return;
+        await applyHigh();
+        return;
+      }
+
+      // Desktop-only opt-in libsoxr path (never reached off Windows/Linux).
+      if (_isDesktopPlatform && !_soxrUnavailable) {
+        try {
+          await native.setProperty(
+            'audio-swresample-o',
+            'resampler=soxr,precision=20',
+          );
+          _appliedSoxrOption[player] = true;
+          if (!isCurrent()) return;
+          if (_soxrUnavailable) {
+            try {
+              await native.setProperty('audio-swresample-o', '');
+              _appliedSoxrOption[player] = false;
+            } catch (_) {}
+            if (!isCurrent()) return;
+            await applyHigh();
+            return;
+          }
+          return;
+        } catch (e) {
+          log('libsoxr resampler unavailable, falling back to high: $e',
+              name: 'PlayerEngine');
+          final newlyUnavailable = !_soxrUnavailable;
+          _soxrUnavailable = true;
+          Future<void>? peerFallback;
+          if (newlyUnavailable && !_disposed) {
+            final other = identical(player, _playerA) ? _playerB : _playerA;
+            final tracked = _applyResamplerQuality(other);
+            peerFallback = tracked;
+            _pendingResamplerFallback = tracked;
+            tracked.whenComplete(() {
+              if (identical(_pendingResamplerFallback, tracked)) {
+                _pendingResamplerFallback = null;
+              }
+            });
+          }
+          try {
+            await native.setProperty('audio-swresample-o', '');
+            _appliedSoxrOption[player] = false;
+          } catch (_) {}
+          if (isCurrent()) {
+            await applyHigh();
+          }
+          if (peerFallback != null) {
+            await peerFallback;
+          }
+        }
+      }
+    });
+    _resamplerChains[player] = next;
+    return next.whenComplete(() {
+      if (identical(_resamplerChains[player], next)) {
+        _resamplerChains.remove(player);
+      }
+    });
+  }
+
+  void _emitDesktopExclusiveStatus() {
+    if (_disposed || _desktopExclusiveStatusSubject.isClosed) return;
+    _desktopExclusiveStatusSubject.add(
+      DesktopExclusiveStatus(
+        requested: _isDesktopPlatform && _desktopAudioExclusive,
+        engaged: _desktopAudioExclusiveEngaged,
+        errorMessage: _desktopAudioExclusiveError,
+      ),
+    );
+  }
+
+  Future<void> _applyDesiredAudioExclusive(Player player) async {
+    final native = player.platform;
+    if (_disposed || native is! NativePlayer || _passthrough.contains(player)) {
+      return;
+    }
+    final epoch = _desktopAudioExclusiveEpoch;
+    bool isCurrent() =>
+        !_disposed &&
+        _desktopAudioExclusiveEpoch == epoch &&
+        !_passthrough.contains(player);
+
+    if (!identical(player, _active)) {
+      if (!isCurrent()) return;
+      try {
+        await native.setProperty('audio-exclusive', 'no');
+      } catch (e) {
+        log('Could not clear standby audio-exclusive: $e',
+            name: 'PlayerEngine');
+      }
+      return;
+    }
+    final wantExclusive = _isDesktopPlatform && _desktopAudioExclusive;
+    if (!wantExclusive) {
+      if (!isCurrent()) return;
+      try {
+        await native.setProperty('audio-exclusive', 'no');
+      } catch (e) {
+        log('Could not clear audio-exclusive: $e', name: 'PlayerEngine');
+      }
+      if (!isCurrent()) return;
+      if (_desktopAudioExclusiveEngaged) {
+        _desktopAudioExclusiveEngaged = false;
+        _emitDesktopExclusiveStatus();
+      }
+      return;
+    }
+    // Always release standby exclusive mode before requesting it on active.
+    final standbyNative = _standby.platform;
+    if (standbyNative is NativePlayer && !_passthrough.contains(_standby)) {
+      if (!isCurrent()) return;
+      try {
+        await standbyNative.setProperty('audio-exclusive', 'no');
+      } catch (e) {
+        log('Could not clear standby audio-exclusive: $e',
+            name: 'PlayerEngine');
+      }
+    }
+    if (!isCurrent()) return;
+    if (!identical(player, _active)) {
+      try {
+        await native.setProperty('audio-exclusive', 'no');
+      } catch (e) {
+        log('Could not clear standby audio-exclusive: $e',
+            name: 'PlayerEngine');
+      }
+      return;
+    }
+    try {
+      await native.setProperty('audio-exclusive', 'yes');
+      if (!isCurrent() || !identical(player, _active)) {
+        if (!_disposed &&
+            !_passthrough.contains(player) &&
+            (!_isDesktopPlatform ||
+                !_desktopAudioExclusive ||
+                _desktopAudioExclusiveError != null ||
+                !identical(player, _active))) {
+          try {
+            await native.setProperty('audio-exclusive', 'no');
+          } catch (e) {
+            log('Could not revert stale audio-exclusive: $e',
+                name: 'PlayerEngine');
+          }
+        }
+        return;
+      }
+      _desktopAudioExclusiveEngaged = true;
+      _desktopAudioExclusiveError = null;
+    } catch (e) {
+      if (!isCurrent() || !identical(player, _active)) return;
+      log('Desktop audio-exclusive unavailable: $e', name: 'PlayerEngine');
+      try {
+        await native.setProperty('audio-exclusive', 'no');
+      } catch (_) {}
+      if (!isCurrent() || !identical(player, _active)) return;
+      _desktopAudioExclusiveEngaged = false;
+      _desktopAudioExclusiveError =
+          'Exclusive output unavailable on this audio backend; using shared mixer.';
+    }
+    if (!isCurrent() || !identical(player, _active)) return;
+    _emitDesktopExclusiveStatus();
+  }
+
+  /// Engages or disengages Windows/Linux `audio-exclusive=yes` output mode.
+  /// Ignored off desktop platforms. Forces `_standby` to `'no'` before setting
+  /// `_active` to `'yes'` and suspends preload/crossfade while active.
+  Future<bool> setDesktopAudioExclusive(bool enabled) {
+    if (_disposed || !_isDesktopPlatform) return Future<bool>.value(false);
+    if (_desktopAudioExclusive == enabled &&
+        _desktopAudioExclusiveChain != null) {
+      return _desktopAudioExclusiveChain!;
+    }
+    if (_desktopAudioExclusive == enabled &&
+        _desktopAudioExclusiveEngaged == enabled &&
+        _desktopAudioExclusiveError == null) {
+      return Future<bool>.value(_desktopAudioExclusiveEngaged);
+    }
+
+    _desktopAudioExclusive = enabled;
+    _desktopAudioExclusiveError = null;
+    final epoch = ++_desktopAudioExclusiveEpoch;
+
+    var cancelledTransition = false;
+    if (enabled && _isTransitioning) {
+      _cancelFadeTimers();
+      _isTransitioning = false;
+      _crossfadeTriggered = false;
+      _switchingTrack = false;
+      ++_generation;
+      cancelledTransition = true;
+    }
+
+    final previous = _desktopAudioExclusiveChain ?? Future<bool>.value(false);
+    bool isCurrent() => !_disposed && _desktopAudioExclusiveEpoch == epoch;
+
+    final next = previous.catchError((_) => false).then((_) async {
+      if (!isCurrent()) return _desktopAudioExclusiveEngaged;
+      await _nativeConfiguration;
+      if (!isCurrent()) return _desktopAudioExclusiveEngaged;
+      if (_desktopAudioExclusive && _isTransitioning) {
+        _cancelFadeTimers();
+        _isTransitioning = false;
+        _crossfadeTriggered = false;
+        _switchingTrack = false;
+        ++_generation;
+        cancelledTransition = true;
+      }
+
+      if (_desktopAudioExclusive) {
+        await clearPreload();
+        if (!isCurrent()) return _desktopAudioExclusiveEngaged;
+
+        // Standby MUST receive audio-exclusive='no' before active gets 'yes'.
+        final standbyNative = _standby.platform;
+        if (standbyNative is NativePlayer && !_passthrough.contains(_standby)) {
+          try {
+            await standbyNative.setProperty('audio-exclusive', 'no');
+          } catch (e) {
+            log('Could not clear standby audio-exclusive: $e',
+                name: 'PlayerEngine');
+          }
+        }
+        if (!isCurrent()) return _desktopAudioExclusiveEngaged;
+
+        final activeNative = _active.platform;
+        if (activeNative is NativePlayer && !_passthrough.contains(_active)) {
+          try {
+            await activeNative.setProperty('audio-exclusive', 'yes');
+            _desktopAudioExclusiveEngaged = true;
+            _desktopAudioExclusiveError = null;
+          } catch (e) {
+            log('Desktop audio-exclusive unavailable: $e',
+                name: 'PlayerEngine');
+            try {
+              await activeNative.setProperty('audio-exclusive', 'no');
+            } catch (_) {}
+            _desktopAudioExclusiveEngaged = false;
+            _desktopAudioExclusiveError =
+                'Exclusive output unavailable on this audio backend; using shared mixer.';
+          }
+        }
+        if (cancelledTransition && isCurrent()) {
+          await Future.wait([
+            _setNativeVolume(_active, _userVolume).catchError((_) {}),
+            _setNativeVolume(_standby, _userVolume).catchError((_) {}),
+          ]);
+        }
+      } else {
+        for (final player in [_standby, _active]) {
+          if (!isCurrent()) return _desktopAudioExclusiveEngaged;
+          if (_passthrough.contains(player)) continue;
+          final native = player.platform;
+          if (native is! NativePlayer) continue;
+          try {
+            await native.setProperty('audio-exclusive', 'no');
+          } catch (e) {
+            log('Could not clear audio-exclusive: $e', name: 'PlayerEngine');
+          }
+        }
+        _desktopAudioExclusiveEngaged = false;
+        _desktopAudioExclusiveError = null;
+      }
+
+      _emitDesktopExclusiveStatus();
+      return _desktopAudioExclusiveEngaged;
+    });
+    _desktopAudioExclusiveChain = next;
+    return next.whenComplete(() {
+      if (identical(_desktopAudioExclusiveChain, next)) {
+        _desktopAudioExclusiveChain = null;
+      }
+    });
+  }
+
   final Map<Player, StreamBufferProfile> _bufferProfiles = {};
 
   Future<void> _applyBufferProfile(
@@ -599,13 +1188,15 @@ class PlayerEngine {
   Future<void> _prepareAudio(Player player, {bool atmos = false}) async {
     final native = player.platform;
     if (native is! NativePlayer) return;
+    var appliedExclusive = false;
     Future<void> reset() async {
       await native.setProperty('audio-spdif', '');
       if ((await native.getProperty('audio-spdif')).isNotEmpty) {
         throw StateError('Could not disable HDMI passthrough');
       }
-      await native.setProperty('audio-exclusive', 'no');
       _passthrough.remove(player);
+      await _applyDesiredAudioExclusive(player);
+      appliedExclusive = true;
       _nextReplayGainEpoch(player);
       _nextEqEpoch(player);
     }
@@ -641,19 +1232,28 @@ class PlayerEngine {
         log('Passthrough unavailable: $e', name: 'PlayerEngine');
         await reset();
       }
-    } else if (spatialMode == SpatialMode.android &&
-        !_usbBitPerfectActive &&
-        (await AndroidSpatial.status()).ready &&
-        !_disposed) {
-      try {
-        await native.setProperty('ao', 'audiotrack,opensles');
-        await native.setProperty('audio-channels', '5.1,stereo');
-        _multichannel.add(player);
-      } catch (e) {
-        log('Multichannel output unavailable: $e', name: 'PlayerEngine');
-      }
     } else {
-      await _applyAndroidAudioOutput(player);
+      if (spatialMode == SpatialMode.android &&
+          !_usbBitPerfectActive &&
+          (await AndroidSpatial.status()).ready &&
+          !_disposed) {
+        try {
+          await native.setProperty('ao', 'audiotrack,opensles');
+          await native.setProperty('audio-channels', '5.1,stereo');
+          _multichannel.add(player);
+        } catch (e) {
+          log('Multichannel output unavailable: $e', name: 'PlayerEngine');
+        }
+      } else {
+        await _applyAndroidAudioOutput(player);
+      }
+      if (!appliedExclusive &&
+          !_disposed &&
+          _isDesktopPlatform &&
+          ((_desktopAudioExclusive && _desktopAudioExclusiveError == null) ||
+              _desktopAudioExclusiveEngaged)) {
+        await _applyDesiredAudioExclusive(player);
+      }
     }
     if (!_disposed) {
       await _applyReplayGain(player);
@@ -687,6 +1287,7 @@ class PlayerEngine {
   double _playerBVolume = 100.0;
   bool _hasMedia = false;
   int _preloadEpoch = 0;
+  int? _standbyOpenOwner;
   int _pauseEpoch = 0;
   bool Function()? canStartCrossfade;
   bool get hasFadeSource =>
@@ -785,8 +1386,16 @@ class PlayerEngine {
   Stream<SourceAudioInfo?> get sourceInfoStream => _sourceInfoSubject.stream;
   SourceAudioInfo? get sourceInfo => _sourceInfoSubject.value;
 
-  PlayerEngine({Player? playerA, Player? playerB, bool? useFilterLimiter})
-      : _useFilterLimiter =
+  PlayerEngine({
+    Player? playerA,
+    Player? playerB,
+    bool? useFilterLimiter,
+    bool? isDesktopPlatform,
+    ResamplerQuality initialResamplerQuality = ResamplerQuality.standard,
+  })  : _isDesktopPlatform =
+            isDesktopPlatform ?? (Platform.isWindows || Platform.isLinux),
+        _resamplerQuality = initialResamplerQuality,
+        _useFilterLimiter =
             useFilterLimiter ?? (Platform.isWindows || Platform.isLinux) {
     _playerA = playerA ??
         Player(
@@ -832,12 +1441,38 @@ class PlayerEngine {
         await native.setProperty('demuxer-max-bytes', '${4 * 1024 * 1024}');
         await native.setProperty('demuxer-max-back-bytes', '${1024 * 1024}');
         _bufferProfiles[player] = StreamBufferProfile.lossy;
+      } catch (error, stack) {
+        log('Could not configure native playback buffering',
+            name: 'PlayerEngine', error: error, stackTrace: stack);
+      }
+
+      // Dual-deck caveat: PlayerEngine alternates between _playerA and
+      // _playerB, so gapless-audio=yes cannot sample-accurately splice across
+      // separate Player instances. It is safe single-deck hygiene while the
+      // primary same-album continuity gain comes from suppressing crossfade
+      // overlap via activatePreloaded.
+      try {
+        await native.setProperty('gapless-audio', 'yes');
+      } catch (error) {
+        log('Could not enable gapless-audio: $error', name: 'PlayerEngine');
+      }
+
+      // Keep resampler tuning isolated so an unsupported option never skips
+      // network-timeout, stream-lavf-o, or ReplayGain configuration below.
+      try {
+        await _applyResamplerQuality(player);
+      } catch (error) {
+        log('Could not configure resampler quality: $error',
+            name: 'PlayerEngine');
+      }
+
+      try {
         await native.setProperty('network-timeout', '15');
         await native.setProperty('stream-lavf-o',
             'reconnect=1,reconnect_streamed=1,reconnect_delay_max=5');
         await _applyReplayGain(player);
       } catch (error, stack) {
-        log('Could not configure native playback buffering',
+        log('Could not configure native network/ReplayGain properties',
             name: 'PlayerEngine', error: error, stackTrace: stack);
       }
     }
@@ -934,6 +1569,26 @@ class PlayerEngine {
         }
       });
     }
+    // libmpv can also validate audio-swresample-o options lazily when audio
+    // initializes. If libsoxr is unavailable at runtime, degrade once to
+    // native libswresample high tuning instead of aborting playback.
+    final lowerError = error.toLowerCase();
+    if ((lowerError.contains('soxr') ||
+            lowerError.contains('audio-swresample-o')) &&
+        _isDesktopPlatform &&
+        _resamplerQuality == ResamplerQuality.soxr &&
+        !_soxrUnavailable) {
+      _soxrUnavailable = true;
+      final fallback = Future.wait([
+        _applyResamplerQuality(_playerA),
+        _applyResamplerQuality(_playerB),
+      ]);
+      _pendingResamplerFallback = fallback.whenComplete(() {
+        if (identical(_pendingResamplerFallback, fallback)) {
+          _pendingResamplerFallback = null;
+        }
+      });
+    }
     final generation = _generation;
     // Native error streams contain log messages, not terminal playback events.
     // Only an unloaded player or premature EOF authorizes an application retry.
@@ -999,6 +1654,7 @@ class PlayerEngine {
   void _beginTrackSwitch() {
     _watchdog.stop();
     ++_preloadEpoch;
+    _standbyOpenOwner = null;
     _switchingTrack = true;
     _lastPlaybackPosition = Duration.zero;
   }
@@ -1087,6 +1743,7 @@ class PlayerEngine {
     _switchingTrack = false;
     _watchdog.stop();
     ++_preloadEpoch;
+    _standbyOpenOwner = null;
     _lastPlaybackPosition = initialPosition ?? Duration.zero;
     final gen = ++_generation;
     _nativeDiagnostics.remove(_active);
@@ -1390,6 +2047,7 @@ class PlayerEngine {
     _lastPlaybackPosition = Duration.zero;
     final gen = ++_generation;
     ++_preloadEpoch;
+    _standbyOpenOwner = null;
     _watchdog.stop();
     _nativeDiagnostics.clear();
     _clearSourceInfo();
@@ -1498,7 +2156,7 @@ class PlayerEngine {
       int? sourceBits,
       int? sourceRate}) async {
     if (_disposed) return false;
-    if (bypassMixer) return false;
+    if (suspendsPreload) return false;
     if (_standbyPreloaded &&
         _preloadedNextUri == uri &&
         _preloadedNextHeaders == httpHeaders) {
@@ -1511,7 +2169,7 @@ class PlayerEngine {
         !_disposed &&
         epoch == _preloadEpoch &&
         identical(target, _standby) &&
-        !bypassMixer;
+        !suspendsPreload;
     _standbyPreloaded = false;
     if (_isTransitioning) {
       _pendingPreloadUri = uri;
@@ -1543,10 +2201,15 @@ class PlayerEngine {
       _nativeDiagnostics.remove(target);
       await target.setVolume(0);
       if (!current()) return false;
+      _standbyOpenOwner = epoch;
       await target.open(Media(uri.toString(), httpHeaders: httpHeaders),
           play: false);
       if (!current()) {
-        if (!_disposed && bypassMixer && identical(target, _standby)) {
+        if (!_disposed &&
+            !identical(target, _active) &&
+            (suspendsPreload ||
+                _standbyOpenOwner == null ||
+                _standbyOpenOwner == epoch)) {
           await _stopPlayer(target);
         }
         return false;
@@ -1563,6 +2226,7 @@ class PlayerEngine {
       log('Next track preloaded', name: 'PlayerEngine');
       return true;
     } catch (e) {
+      if (_standbyOpenOwner == epoch) _standbyOpenOwner = null;
       if (!current()) return false;
       log('Preload failed: $e', name: 'PlayerEngine');
       _preloadedNextUri = null;
@@ -1574,6 +2238,7 @@ class PlayerEngine {
 
   Future<void> clearPreload() async {
     ++_preloadEpoch;
+    _standbyOpenOwner = null;
     _preloadedNextUri = null;
     _preloadedNextHeaders = null;
     _standbyPreloaded = false;
@@ -1862,6 +2527,7 @@ class PlayerEngine {
 
     await _nativeConfiguration;
     await _pendingEqFallback;
+    await _pendingResamplerFallback;
     await _activePlayerSubject.close();
     await Future.wait([_playerA.dispose(), _playerB.dispose()]);
     await _stateSubject.close();
@@ -1873,6 +2539,7 @@ class PlayerEngine {
     await _speedSubject.close();
     await _sourceInfoSubject.close();
     await _eqPreampDbSubject.close();
+    await _desktopExclusiveStatusSubject.close();
     await _completionController.close();
     await _errorController.close();
     await _eqEnabledSubject.close();
